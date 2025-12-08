@@ -12,8 +12,8 @@
 // ============================================================================
 
 export const TIME = {
-  /** Millisecondi tra ogni tick - ridotto per movimento più fluido */
-  TICK_INTERVAL_MS: 500,
+  /** Millisecondi tra ogni tick - bilanciato per performance */
+  TICK_INTERVAL_MS: 800,
 
   /** Ticks per completare un ciclo giorno/notte (aumentato per compensare tick più veloci) */
   TICKS_PER_CYCLE: 600,
@@ -36,8 +36,8 @@ export const WORLD = {
   /** Altezza griglia base */
   HEIGHT: 60,
 
-  /** Popolazione iniziale alla Genesi */
-  INITIAL_POPULATION: 30,
+  /** Popolazione iniziale alla Genesi - ridotta per performance */
+  INITIAL_POPULATION: 8,
 
   /** Popolazione massima (hard cap) */
   MAX_POPULATION: 800,

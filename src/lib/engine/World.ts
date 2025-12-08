@@ -572,9 +572,11 @@ export function tick(world: WorldType): { world: WorldType; events: WorldEvent[]
 
     // === SOUL SYSTEMS: Processa sistemi "anima" per questa Anima ===
     // Legacy, conflitti, miti, scopo, effetto osservatore
-    const soulResult = processSoulTick(updatedAnima, nearby, newTick)
-    updatedAnima = soulResult.updatedAnima
-    // Gli eventi soul verranno aggiunti alla fine del tick
+    // OTTIMIZZAZIONE: Solo ogni 5 tick per ridurre carico CPU
+    if (newTick % 5 === 0) {
+      const soulResult = processSoulTick(updatedAnima, nearby, newTick)
+      updatedAnima = soulResult.updatedAnima
+    }
 
     // Ottieni modificatori cognitivi per influenzare il comportamento
     const nearbyIds = nearby.map(a => a.id)
