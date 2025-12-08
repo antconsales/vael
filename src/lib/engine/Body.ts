@@ -1,0 +1,706 @@
+/**
+ * VAEL - Body System
+ *
+ * Sistema per generare e gestire il corpo fisico delle Animae.
+ * Include appendici, adattamenti ai biomi, e stato fisico.
+ *
+ * Le appendici evolvono in modo casuale basandosi su:
+ * - Generazione (appendici più complesse emergono col tempo)
+ * - Bioma (selezione naturale favorisce appendici adatte)
+ * - Ereditarietà (appendici ereditate dai genitori con mutazioni)
+ */
+
+import {
+  Body,
+  Appendage,
+  AppendageType,
+  AppendageCategory,
+  PhysicsState,
+  BiomeType,
+  Vector2D,
+} from '../types'
+import { APPENDAGES, EVOLUTION, PHYSICS, BIOMES } from './constants'
+import { generateId, randomBetween, randomChance, randomInt, clamp } from './utils'
+
+// ============================================================================
+// TIPI APPENDICE PER CATEGORIA
+// ============================================================================
+
+const APPENDAGE_BY_CATEGORY: Record<AppendageCategory, AppendageType[]> = {
+  locomotion: ['fin', 'leg', 'wing', 'cilia', 'membrane', 'jet', 'pseudopod'],
+  manipulation: ['tendril', 'claw', 'sucker', 'proboscis'],
+  sensory: ['eye', 'antenna', 'ear', 'nose', 'whisker'],
+  feeding: ['mouth', 'filter', 'stinger', 'absorber', 'root'],
+  defense: ['spike', 'shell', 'camouflage', 'toxin'],
+  communication: ['biolume', 'vibrator', 'chromato'],
+  exotic: ['gravisen', 'magnesen', 'timesen', 'echomind', 'aurasen', 'voidtouch', 'quantum', 'dreamlink'],
+}
+
+// ============================================================================
+// GENERAZIONE CORPO PRIMORDIALE
+// ============================================================================
+
+/**
+ * Genera un corpo primordiale per Anima Gen 0.
+ * Corpo semplice con poche appendici base.
+ */
+export function generatePrimordialBody(tick: number): Body {
+  const appendages: Appendage[] = []
+
+  // Primordiali hanno appendici molto semplici
+  // 50% chance di avere ciglia (locomozione base)
+  if (randomChance(0.5)) {
+    appendages.push(createAppendage('cilia', tick, 0))
+  }
+
+  // 40% chance di avere un assorbitore (alimentazione passiva)
+  if (randomChance(0.4)) {
+    appendages.push(createAppendage('absorber', tick, 0))
+  }
+
+  // 30% chance di antenna (percezione base)
+  if (randomChance(0.3)) {
+    appendages.push(createAppendage('antenna', tick, 0))
+  }
+
+  // 20% chance di filtro
+  if (randomChance(0.2)) {
+    appendages.push(createAppendage('filter', tick, 0))
+  }
+
+  return createBodyFromAppendages(appendages)
+}
+
+/**
+ * Genera un corpo per Anima figlia.
+ * Eredita appendici dai genitori con possibili mutazioni.
+ */
+export function generateChildBody(
+  parentBody: Body,
+  generation: number,
+  tick: number,
+  currentBiome: BiomeType,
+  otherParentBody?: Body
+): Body {
+  const appendages: Appendage[] = []
+
+  // Eredita appendici dal genitore principale (80% chance per appendice)
+  for (const app of parentBody.appendages) {
+    if (randomChance(0.8)) {
+      appendages.push(inheritAppendage(app, tick, generation))
+    }
+  }
+
+  // Se c'è secondo genitore, eredita anche da lì (50% chance)
+  if (otherParentBody) {
+    for (const app of otherParentBody.appendages) {
+      // Evita duplicati dello stesso tipo
+      if (!appendages.some(a => a.type === app.type) && randomChance(0.5)) {
+        appendages.push(inheritAppendage(app, tick, generation))
+      }
+    }
+  }
+
+  // Chance di sviluppare nuova appendice
+  const mutationChance = calculateMutationChance(generation, currentBiome)
+  if (randomChance(mutationChance) && appendages.length < EVOLUTION.MAX_APPENDAGES) {
+    const newApp = evolveNewAppendage(generation, tick, currentBiome, appendages)
+    if (newApp) {
+      appendages.push(newApp)
+    }
+  }
+
+  // Limita numero appendici
+  const limitedAppendages = appendages.slice(0, EVOLUTION.MAX_APPENDAGES)
+
+  return createBodyFromAppendages(limitedAppendages)
+}
+
+// ============================================================================
+// APPENDICE FACTORY
+// ============================================================================
+
+/**
+ * Crea una nuova appendice di un tipo specifico.
+ */
+function createAppendage(
+  type: AppendageType,
+  tick: number,
+  generation: number
+): Appendage {
+  const config = APPENDAGES[type]
+  const category = config.category as AppendageCategory
+
+  // Sviluppo base - più alto per appendici semplici
+  const baseDevelopment = 1 - (config.minGeneration / 10)
+  const development = clamp(baseDevelopment + randomBetween(-0.2, 0.2), 0.1, 1)
+
+  // Dimensione base
+  const size = randomBetween(0.5, 1.5)
+
+  // Posizione casuale sul corpo (angolo)
+  const position = randomBetween(0, Math.PI * 2)
+
+  // Colore shift
+  const hueShift = randomBetween(-30, 30)
+
+  // Simmetria
+  const symmetric = randomChance(EVOLUTION.SYMMETRY_CHANCE)
+
+  // Numero (occhi in coppia, zampe multiple, etc)
+  let count = 1
+  if (symmetric) count = 2
+  if (type === 'leg') count = randomChance(0.5) ? 4 : 2
+  if (type === 'cilia') count = randomInt(10, 50)
+  if (type === 'spike') count = randomInt(3, 12)
+  if (type === 'whisker') count = randomInt(4, 12)
+
+  // Mutazioni visuali
+  const mutations: string[] = []
+  if (randomChance(0.1)) mutations.push('enlarged')
+  if (randomChance(0.1)) mutations.push('glowing')
+  if (randomChance(0.05)) mutations.push('translucent')
+  if (randomChance(0.05)) mutations.push('segmented')
+  if (randomChance(0.02) && generation > 3) mutations.push('crystalline')
+  if (randomChance(0.01) && generation > 5) mutations.push('ethereal')
+
+  return {
+    type,
+    category,
+    development,
+    position,
+    size,
+    hueShift,
+    symmetric,
+    evolvedAtTick: tick,
+    count,
+    mutations,
+  }
+}
+
+/**
+ * Eredita un'appendice dal genitore con mutazioni.
+ */
+function inheritAppendage(
+  parent: Appendage,
+  tick: number,
+  generation: number
+): Appendage {
+  // Sviluppo può migliorare o peggiorare
+  const devMutation = randomBetween(-EVOLUTION.DEVELOPMENT_MUTATION, EVOLUTION.DEVELOPMENT_MUTATION)
+  const development = clamp(parent.development + devMutation, 0.1, 1)
+
+  // Dimensione muta leggermente
+  const sizeMutation = randomBetween(-EVOLUTION.SIZE_MUTATION, EVOLUTION.SIZE_MUTATION)
+  const size = clamp(parent.size + sizeMutation, 0.2, 2.0)
+
+  // Posizione può spostarsi leggermente
+  const position = (parent.position + randomBetween(-0.3, 0.3)) % (Math.PI * 2)
+
+  // Colore muta
+  const hueShift = parent.hueShift + randomBetween(-10, 10)
+
+  // Numero può cambiare leggermente
+  let count = parent.count
+  if (randomChance(0.1)) {
+    count = Math.max(1, count + randomInt(-1, 1))
+  }
+
+  // Nuove mutazioni possibili
+  const mutations = [...parent.mutations]
+  if (randomChance(0.05) && !mutations.includes('enlarged')) {
+    mutations.push('enlarged')
+  }
+  if (randomChance(0.03) && generation > 4 && !mutations.includes('crystalline')) {
+    mutations.push('crystalline')
+  }
+
+  return {
+    type: parent.type,
+    category: parent.category,
+    development,
+    position,
+    size,
+    hueShift,
+    symmetric: parent.symmetric,
+    evolvedAtTick: tick,
+    count,
+    mutations,
+  }
+}
+
+// ============================================================================
+// EVOLUZIONE NUOVE APPENDICI
+// ============================================================================
+
+/**
+ * Calcola la probabilità di sviluppare una nuova appendice.
+ */
+function calculateMutationChance(generation: number, biome: BiomeType): number {
+  let chance = EVOLUTION.BASE_MUTATION_CHANCE
+
+  // Più generazioni = più mutazioni
+  chance *= 1 + (generation * 0.1)
+
+  // Bioma Depths aumenta mutazioni
+  if (biome === 'depths') {
+    chance *= EVOLUTION.DEPTHS_MUTATION_BONUS
+  }
+
+  // Cap a 10%
+  return Math.min(0.1, chance)
+}
+
+/**
+ * Evolve una nuova appendice adatta al bioma e alla generazione.
+ */
+function evolveNewAppendage(
+  generation: number,
+  tick: number,
+  biome: BiomeType,
+  existingAppendages: Appendage[]
+): Appendage | null {
+  const biomeConfig = BIOMES[biome]
+  const existingTypes = existingAppendages.map(a => a.type)
+
+  // Raccogli appendici disponibili per questa generazione
+  const availableTypes: AppendageType[] = []
+
+  for (const [type, config] of Object.entries(APPENDAGES)) {
+    const appType = type as AppendageType
+
+    // Già presente?
+    if (existingTypes.includes(appType)) continue
+
+    // Generazione sufficiente?
+    if (generation < config.minGeneration) continue
+
+    // Calcola peso basato su bioma e rarità
+    let weight = config.rarity
+
+    // Bonus se appendice preferita nel bioma
+    if ((biomeConfig.preferredAppendages as readonly AppendageType[]).includes(appType)) {
+      weight *= 3
+    }
+    if ((biomeConfig.bonusAppendages as readonly AppendageType[]).includes(appType)) {
+      weight *= 2
+    }
+
+    // Aggiungi con peso
+    for (let i = 0; i < Math.ceil(weight * 10); i++) {
+      availableTypes.push(appType)
+    }
+  }
+
+  if (availableTypes.length === 0) return null
+
+  // Scegli tipo casuale (pesato)
+  const chosenType = availableTypes[randomInt(0, availableTypes.length - 1)]
+
+  return createAppendage(chosenType, tick, generation)
+}
+
+// ============================================================================
+// CALCOLO CAPACITÀ CORPO
+// ============================================================================
+
+/**
+ * Crea un oggetto Body da una lista di appendici.
+ * Calcola tutte le capacità derivate.
+ */
+function createBodyFromAppendages(appendages: Appendage[]): Body {
+  let aquaticAdaptation = 0
+  let terrestrialAdaptation = 0
+  let aerialAdaptation = 0
+  let manipulationAbility = 0
+  let perceptionAbility = 0
+  let defenseAbility = 0
+
+  for (const app of appendages) {
+    const config = APPENDAGES[app.type]
+    const effectiveness = app.development * (app.size / 1.0)
+
+    // Adattamento ambientale
+    if ('aquaticBonus' in config) {
+      aquaticAdaptation += (config.aquaticBonus as number) * effectiveness
+    }
+    if ('terrestrialBonus' in config) {
+      terrestrialAdaptation += (config.terrestrialBonus as number) * effectiveness
+    }
+    if ('aerialBonus' in config) {
+      aerialAdaptation += (config.aerialBonus as number) * effectiveness
+    }
+
+    // Manipolazione
+    if ('manipulationBonus' in config) {
+      manipulationAbility += (config.manipulationBonus as number) * effectiveness
+    }
+
+    // Percezione
+    if ('perceptionBonus' in config) {
+      perceptionAbility += (config.perceptionBonus as number) * effectiveness
+    }
+
+    // Difesa
+    if ('defenseBonus' in config) {
+      defenseAbility += (config.defenseBonus as number) * effectiveness
+    }
+  }
+
+  // Normalizza a 0-1
+  return {
+    appendages,
+    aquaticAdaptation: clamp(aquaticAdaptation, -1, 1),
+    terrestrialAdaptation: clamp(terrestrialAdaptation, -1, 1),
+    aerialAdaptation: clamp(aerialAdaptation, -1, 1),
+    manipulationAbility: clamp(manipulationAbility, 0, 1),
+    perceptionAbility: clamp(perceptionAbility, 0, 1),
+    defenseAbility: clamp(defenseAbility, 0, 1),
+  }
+}
+
+// ============================================================================
+// FISICA
+// ============================================================================
+
+/**
+ * Genera stato fisico iniziale per un'Anima.
+ */
+export function generatePhysicsState(
+  body: Body,
+  size: number,
+  energy: number,
+  biome: BiomeType
+): PhysicsState {
+  const biomeConfig = BIOMES[biome]
+
+  // Massa base da dimensione + appendici
+  const appendageMass = body.appendages.reduce((sum, a) => sum + a.size * 0.1, 0)
+  const mass = size + appendageMass + (energy * PHYSICS.ENERGY_MASS_RATIO)
+
+  // Galleggiamento dipende da adattamento acquatico e densità bioma
+  const buoyancy = (body.aquaticAdaptation - biomeConfig.density) * 0.5
+
+  // Attrito dipende da guscio, radici, etc
+  let friction = PHYSICS.BASE_FRICTION
+  if (body.appendages.some(a => a.type === 'shell')) {
+    friction *= 1.5
+  }
+  if (body.appendages.some(a => a.type === 'root')) {
+    friction *= 3
+  }
+
+  // Ancorato se ha radici sviluppate
+  const anchored = body.appendages.some(
+    a => a.type === 'root' && a.development > 0.5
+  )
+
+  // Profondità iniziale (0 = superficie)
+  let depth = 0
+  if (biome === 'air' || biome === 'canopy') depth = 1
+  if (biome === 'depths') depth = -1
+
+  return {
+    velocity: { x: 0, y: 0 },
+    acceleration: { x: 0, y: 0 },
+    mass,
+    buoyancy,
+    friction,
+    anchored,
+    depth,
+  }
+}
+
+/**
+ * Aggiorna lo stato fisico per un tick.
+ */
+export function updatePhysics(
+  physics: PhysicsState,
+  body: Body,
+  biome: BiomeType,
+  forces: Vector2D[] = []
+): PhysicsState {
+  if (physics.anchored) {
+    // Ancorato - non si muove
+    return { ...physics, velocity: { x: 0, y: 0 }, acceleration: { x: 0, y: 0 } }
+  }
+
+  const biomeConfig = BIOMES[biome]
+
+  // Accumula forze
+  let totalForce = { x: 0, y: 0 }
+
+  // Gravità (molto leggera in VAEL)
+  totalForce.x += PHYSICS.GRAVITY_DIRECTION.x * PHYSICS.GRAVITY
+  totalForce.y += PHYSICS.GRAVITY_DIRECTION.y * PHYSICS.GRAVITY
+
+  // Drift casuale - le Animae fluttuano naturalmente in tutte le direzioni
+  // Questo rende il mondo più "vivo" e distribuisce le Animae nello spazio
+  const driftStrength = (PHYSICS as { DRIFT_STRENGTH?: number }).DRIFT_STRENGTH ?? 2.5
+  totalForce.x += (Math.random() - 0.5) * driftStrength * 2
+  totalForce.y += (Math.random() - 0.5) * driftStrength * 2 // Movimento uniforme
+
+  // Galleggiamento (opposta alla gravità)
+  if (biome === 'water' || biome === 'shallows' || biome === 'depths') {
+    totalForce.x -= PHYSICS.GRAVITY_DIRECTION.x * physics.buoyancy * 2
+    totalForce.y -= PHYSICS.GRAVITY_DIRECTION.y * physics.buoyancy * 2
+  }
+
+  // Forze esterne
+  for (const force of forces) {
+    totalForce.x += force.x
+    totalForce.y += force.y
+  }
+
+  // Accelerazione = Forza / Massa
+  const acceleration = {
+    x: totalForce.x / physics.mass,
+    y: totalForce.y / physics.mass,
+  }
+
+  // Velocità = Velocità precedente + Accelerazione
+  let velocity = {
+    x: physics.velocity.x + acceleration.x,
+    y: physics.velocity.y + acceleration.y,
+  }
+
+  // Drag (resistenza del medium)
+  const dragFactor = 1 - (biomeConfig.viscosity * 0.1)
+  velocity.x *= dragFactor
+  velocity.y *= dragFactor
+
+  // Attrito
+  velocity.x *= (1 - physics.friction)
+  velocity.y *= (1 - physics.friction)
+
+  // Limita a velocità terminale
+  const speed = Math.sqrt(velocity.x ** 2 + velocity.y ** 2)
+  if (speed > PHYSICS.TERMINAL_VELOCITY) {
+    const scale = PHYSICS.TERMINAL_VELOCITY / speed
+    velocity.x *= scale
+    velocity.y *= scale
+  }
+
+  return {
+    ...physics,
+    velocity,
+    acceleration,
+  }
+}
+
+/**
+ * Calcola la velocità di movimento basata su corpo e bioma.
+ */
+export function calculateMovementSpeed(
+  body: Body,
+  biome: BiomeType
+): number {
+  const biomeConfig = BIOMES[biome]
+  let baseSpeed = 1.0
+
+  // Adattamento al bioma
+  switch (biome) {
+    case 'water':
+    case 'depths':
+      baseSpeed *= 1 + body.aquaticAdaptation
+      break
+    case 'shallows':
+      baseSpeed *= 1 + (body.aquaticAdaptation + body.terrestrialAdaptation) / 2
+      break
+    case 'land':
+      baseSpeed *= 1 + body.terrestrialAdaptation
+      break
+    case 'air':
+    case 'canopy':
+      baseSpeed *= 1 + body.aerialAdaptation
+      break
+  }
+
+  // Costo movimento bioma
+  baseSpeed /= biomeConfig.movementCost
+
+  // Minimo 0.1, massimo 3.0
+  return clamp(baseSpeed, 0.1, 3.0)
+}
+
+/**
+ * Determina il bioma in cui l'Anima può sopravvivere meglio.
+ */
+export function getPreferredBiome(body: Body): BiomeType {
+  const adaptations = [
+    { biome: 'water' as BiomeType, value: body.aquaticAdaptation },
+    { biome: 'land' as BiomeType, value: body.terrestrialAdaptation },
+    { biome: 'air' as BiomeType, value: body.aerialAdaptation },
+  ]
+
+  adaptations.sort((a, b) => b.value - a.value)
+  return adaptations[0].biome
+}
+
+/**
+ * Calcola il costo energetico per sopravvivere in un bioma.
+ */
+export function calculateBiomeSurvivalCost(
+  body: Body,
+  biome: BiomeType
+): number {
+  const biomeConfig = BIOMES[biome]
+  let cost = 1.0
+
+  // Costo base del bioma
+  cost *= biomeConfig.movementCost
+
+  // Riduzione se adattato
+  switch (biome) {
+    case 'water':
+    case 'depths':
+      cost *= 1 - (body.aquaticAdaptation * 0.5)
+      break
+    case 'shallows':
+      cost *= 1 - ((body.aquaticAdaptation + body.terrestrialAdaptation) * 0.25)
+      break
+    case 'land':
+      cost *= 1 - (body.terrestrialAdaptation * 0.5)
+      break
+    case 'air':
+    case 'canopy':
+      cost *= 1 - (body.aerialAdaptation * 0.5)
+      break
+  }
+
+  return clamp(cost, 0.5, 3.0)
+}
+
+// ============================================================================
+// SISTEMA 2.5D - PROFONDITÀ
+// ============================================================================
+
+/**
+ * Layer di profondità:
+ * -1: Sotterraneo (underground) - radici, creature scavatrici
+ *  0: Superficie (surface) - la maggior parte delle Animae
+ * +1: Aria (air) - creature volanti
+ */
+
+/**
+ * Verifica se un'Anima può accedere a un certo livello di profondità.
+ * Basato sulle appendici disponibili.
+ */
+export function canAccessDepth(body: Body, targetDepth: number): boolean {
+  const appendageTypes = body.appendages.map(a => a.type)
+
+  switch (targetDepth) {
+    case 1: // Aria
+      // Serve ali, membrane, o jet per volare
+      const canFly = appendageTypes.some(t =>
+        ['wing', 'membrane', 'jet'].includes(t)
+      )
+      // O adattamento aereo sufficiente
+      return canFly || body.aerialAdaptation > 0.5
+
+    case -1: // Sotterraneo
+      // Serve radici, biolume (per vedere al buio), o voidtouch
+      const canBurrow = appendageTypes.some(t =>
+        ['root', 'biolume', 'voidtouch', 'pseudopod'].includes(t)
+      )
+      return canBurrow
+
+    case 0: // Superficie
+      // Tutti possono stare in superficie
+      return true
+
+    default:
+      return false
+  }
+}
+
+/**
+ * Calcola il costo energetico per cambiare profondità.
+ */
+export function getDepthChangeCost(
+  body: Body,
+  currentDepth: number,
+  targetDepth: number
+): number {
+  if (currentDepth === targetDepth) return 0
+
+  const baseCost = 5 // Costo base per cambiare layer
+
+  // Salire richiede più energia
+  if (targetDepth > currentDepth) {
+    // Salire in aria
+    const flyAbility = body.aerialAdaptation
+    return baseCost * (1.5 - flyAbility) // Più adattato = meno costo
+  } else {
+    // Scendere sottoterra
+    const digAbility = body.appendages.some(a => a.type === 'root') ? 0.5 : 0
+    return baseCost * (1.2 - digAbility)
+  }
+}
+
+/**
+ * Determina se l'Anima dovrebbe tentare di cambiare profondità.
+ * Basato su curiosità, risorse disponibili, e capacità.
+ */
+export function shouldChangeDepth(
+  body: Body,
+  currentDepth: number,
+  curiosity: number,
+  hasResourcesAtCurrentDepth: boolean
+): { shouldChange: boolean; targetDepth: number } {
+  // Se non ci sono risorse al livello attuale, più probabile esplorare
+  const explorationChance = hasResourcesAtCurrentDepth
+    ? curiosity * 0.1 // 10% della curiosità se ci sono risorse
+    : curiosity * 0.3 // 30% della curiosità se non ci sono risorse
+
+  if (Math.random() > explorationChance) {
+    return { shouldChange: false, targetDepth: currentDepth }
+  }
+
+  // Determina quale direzione esplorare
+  const possibleDepths: number[] = []
+
+  if (canAccessDepth(body, 1) && currentDepth !== 1) {
+    possibleDepths.push(1)
+  }
+  if (canAccessDepth(body, -1) && currentDepth !== -1) {
+    possibleDepths.push(-1)
+  }
+  if (currentDepth !== 0) {
+    possibleDepths.push(0) // Sempre può tornare in superficie
+  }
+
+  if (possibleDepths.length === 0) {
+    return { shouldChange: false, targetDepth: currentDepth }
+  }
+
+  // Scegli casualmente tra le opzioni
+  const targetDepth = possibleDepths[Math.floor(Math.random() * possibleDepths.length)]
+
+  return { shouldChange: true, targetDepth }
+}
+
+/**
+ * Esegue il cambio di profondità.
+ * Ritorna il nuovo PhysicsState con il depth aggiornato.
+ */
+export function changeDepth(
+  physics: PhysicsState,
+  body: Body,
+  targetDepth: number
+): { physics: PhysicsState; energyCost: number; success: boolean } {
+  if (!canAccessDepth(body, targetDepth)) {
+    return { physics, energyCost: 0, success: false }
+  }
+
+  const energyCost = getDepthChangeCost(body, physics.depth, targetDepth)
+
+  return {
+    physics: {
+      ...physics,
+      depth: targetDepth,
+    },
+    energyCost,
+    success: true,
+  }
+}
