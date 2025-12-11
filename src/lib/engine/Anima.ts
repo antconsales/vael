@@ -77,6 +77,13 @@ import {
   type NearbyAnimaInfo,
 } from './NEATEvolution'
 import {
+  sensorySystem,
+  getBiomeAtPosition,
+  applySensoryModifiers,
+  type NearbyAnima,
+  type PerceivableResource,
+} from './SensorySystem'
+import {
   generatePrimordialBody,
   generateChildBody,
   generatePhysicsState,
@@ -678,6 +685,35 @@ function decideWithNEAT(
   const dangerLevel = zoneInfo.danger
   const cycleNum = cycle === 'dawn' ? 0.25 : cycle === 'day' ? 0.5 : cycle === 'dusk' ? 0.75 : 0.0
 
+  // === SENSI EVOLUTI: Calcola percezioni tattili e olfattive ===
+  // Converti nearbyAnimae nel formato richiesto da SensorySystem
+  const nearbyForSensory: NearbyAnima[] = nearbyAnimae.map(a => ({
+    id: a.id,
+    position: a.position,
+    velocity: a.physics?.velocity || { x: 0, y: 0 },
+    generation: a.generation,
+    parentId: a.lineage?.[0],
+    energy: a.energy,
+  }))
+
+  // Per ora risorse vuote (in futuro passarle dal World)
+  const nearbyResourcesForSensory: PerceivableResource[] = []
+
+  // Determina bioma dalla posizione
+  const biome = getBiomeAtPosition(anima.position.x, anima.position.y)
+
+  // Calcola tutti i sensi
+  const senses = sensorySystem.calculateSenses(
+    anima.id,
+    anima.position,
+    anima.physics?.velocity || { x: 0, y: 0 },
+    anima.generation,
+    anima.lineage?.[0],
+    nearbyForSensory,
+    nearbyResourcesForSensory,
+    biome
+  )
+
   const inputs = encodeAnimaForNEAT(
     anima.energy,                          // energy
     hunger,                                 // hunger
@@ -693,14 +729,27 @@ function decideWithNEAT(
     avgCrowdSignal,                        // avgCrowdSignal
     emergentState,                         // emergentState
     false,                                 // observerPresent
-    tick % 100 / 100                       // tickMod (normalized 0-1)
+    tick % 100 / 100,                      // tickMod (normalized 0-1)
+    senses                                 // sensi evoluti (tatto, olfatto)
   )
 
   // === FORWARD PASS attraverso la rete evoluta ===
   const { outputs } = forwardNEAT(genome, inputs)
 
-  // === DECODE 18 OUTPUT in decisioni emergenti ===
+  // === DECODE 25 OUTPUT in decisioni emergenti (inclusi sensi evoluti) ===
   const decision = decodeNEATOutputs(outputs)
+
+  // === PROCESSA OUTPUT SENSORIALI: Emetti feromoni ===
+  sensorySystem.processOutput(
+    anima.id,
+    anima.generation,
+    anima.position,
+    decision
+  )
+
+  // === APPLICA MODIFICATORI SENSORIALI al movimento ===
+  // I sensi evoluti modificano il comportamento (seguire odori, ritrarsi, etc.)
+  const sensoryMove = applySensoryModifiers(decision, senses)
 
   // === INTERPRETA la decisione (winner-take-all + thresholds) ===
   const interpretation = interpretNEATDecision(decision, emergentState)
@@ -710,10 +759,11 @@ function decideWithNEAT(
 
   switch (interpretation.action) {
     case 'move':
-      // === GAME OF LIFE EXPANSION: Quando la densità è alta, attrai verso le frontiere ===
-      let moveX = decision.moveX
-      let moveY = decision.moveY
+      // Usa movimento modificato dai sensi
+      let moveX = sensoryMove.moveX
+      let moveY = sensoryMove.moveY
 
+      // === GAME OF LIFE EXPANSION: Quando la densità è alta, attrai verso le frontiere ===
       if (crowdDensity > 0.4) {
         // Calcola direzione verso la frontiera più vicina
         const frontierAttraction = calculateFrontierAttraction(anima.position, crowdDensity)

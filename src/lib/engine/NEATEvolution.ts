@@ -152,6 +152,21 @@ const INPUT_LABELS = [
   // === META ===
   'observer_present',    // 27: Creatore sta osservando? [0/1]
   'tick_mod',            // 28: Tick modulato [0-1] (ritmo interno)
+
+  // === SENSI EVOLUTI: TATTO ===
+  'touch_pressure',      // 29: Pressione da collisioni/contatti [0-1]
+  'touch_ground_type',   // 30: Tipo terreno sotto (bioma) [0-1]
+  'touch_contact_count', // 31: Quanti altri stanno toccando [0-1]
+  'touch_velocity_impact', // 32: Impatto da velocità collisione [0-1]
+
+  // === SENSI EVOLUTI: OLFATTO ===
+  'smell_food_intensity',   // 33: Intensità odore cibo [0-1]
+  'smell_food_direction_x', // 34: Direzione cibo X [-1,1]
+  'smell_food_direction_y', // 35: Direzione cibo Y [-1,1]
+  'smell_pheromone_attract', // 36: Feromone attrazione [0-1]
+  'smell_pheromone_danger',  // 37: Feromone pericolo [0-1]
+  'smell_kin_scent',         // 38: Odore parenti [0-1]
+  'smell_trail_strength',    // 39: Forza scia chimica [0-1]
 ]
 
 // Output nodes - AZIONI + SEGNALI + STATO INTERNO
@@ -183,6 +198,19 @@ const OUTPUT_LABELS = [
   // === MEMORIA OUTPUT (persiste tra tick) ===
   'memory_out_1',        // 16: Memoria da preservare 1
   'memory_out_2',        // 17: Memoria da preservare 2
+
+  // === OUTPUT SENSI EVOLUTI: FEROMONI ===
+  'emit_pheromone_attract', // 18: Emetti feromone attrazione [0-1]
+  'emit_pheromone_danger',  // 19: Emetti feromone pericolo [0-1]
+  'emit_pheromone_trail',   // 20: Lascia scia chimica [0-1]
+
+  // === OUTPUT SENSI EVOLUTI: RISPOSTA TATTILE ===
+  'tactile_sensitivity',    // 21: Sensibilità tattile [0-1] (modula percezione)
+  'tactile_retract',        // 22: Ritrarre/chiudersi [0-1]
+
+  // === OUTPUT SENSI EVOLUTI: RISPOSTA OLFATTIVA ===
+  'smell_follow',           // 23: Seguire odore [0-1]
+  'smell_avoid',            // 24: Evitare odore [0-1]
 ]
 
 const NUM_INPUTS = INPUT_LABELS.length
@@ -915,6 +943,44 @@ export interface NearbyAnimaInfo {
 }
 
 /**
+ * Sensi evoluti - Tatto e Olfatto
+ * Questi valori sono calcolati dal mondo e passati alla rete NEAT
+ */
+export interface EvolvedSenses {
+  // === TATTO ===
+  touchPressure: number       // Pressione da collisioni [0-1]
+  touchGroundType: number     // Tipo terreno (bioma) [0-1]
+  touchContactCount: number   // Quanti altri toccano [0-1]
+  touchVelocityImpact: number // Impatto velocità collisione [0-1]
+
+  // === OLFATTO ===
+  smellFoodIntensity: number    // Intensità odore cibo [0-1]
+  smellFoodDirectionX: number   // Direzione cibo X [-1,1]
+  smellFoodDirectionY: number   // Direzione cibo Y [-1,1]
+  smellPheromoneAttract: number // Feromone attrazione [0-1]
+  smellPheromoneDanger: number  // Feromone pericolo [0-1]
+  smellKinScent: number         // Odore parenti [0-1]
+  smellTrailStrength: number    // Forza scia chimica [0-1]
+}
+
+/** Crea sensi di default (nessuna percezione) */
+export function createDefaultSenses(): EvolvedSenses {
+  return {
+    touchPressure: 0,
+    touchGroundType: 0.5,
+    touchContactCount: 0,
+    touchVelocityImpact: 0,
+    smellFoodIntensity: 0,
+    smellFoodDirectionX: 0,
+    smellFoodDirectionY: 0,
+    smellPheromoneAttract: 0,
+    smellPheromoneDanger: 0,
+    smellKinScent: 0,
+    smellTrailStrength: 0,
+  }
+}
+
+/**
  * Codifica COMPLETA per sistema emergente
  */
 export function encodeAnimaForNEAT(
@@ -938,7 +1004,9 @@ export function encodeAnimaForNEAT(
   emergentState: EmergentState,
   // Meta
   observerPresent: boolean,
-  tickMod: number
+  tickMod: number,
+  // Sensi evoluti (opzionale - usa default se non forniti)
+  senses: EvolvedSenses = createDefaultSenses()
 ): number[] {
   const nearest = nearestAnima || {
     distance: 1,
@@ -988,6 +1056,21 @@ export function encodeAnimaForNEAT(
     // === META ===
     observerPresent ? 1 : 0,                        // 27: observer_present
     tickMod,                                         // 28: tick_mod
+
+    // === SENSI EVOLUTI: TATTO ===
+    senses.touchPressure,                           // 29: touch_pressure
+    senses.touchGroundType,                         // 30: touch_ground_type
+    senses.touchContactCount,                       // 31: touch_contact_count
+    senses.touchVelocityImpact,                     // 32: touch_velocity_impact
+
+    // === SENSI EVOLUTI: OLFATTO ===
+    senses.smellFoodIntensity,                      // 33: smell_food_intensity
+    senses.smellFoodDirectionX,                     // 34: smell_food_direction_x
+    senses.smellFoodDirectionY,                     // 35: smell_food_direction_y
+    senses.smellPheromoneAttract,                   // 36: smell_pheromone_attract
+    senses.smellPheromoneDanger,                    // 37: smell_pheromone_danger
+    senses.smellKinScent,                           // 38: smell_kin_scent
+    senses.smellTrailStrength,                      // 39: smell_trail_strength
   ]
 }
 
@@ -1020,6 +1103,20 @@ export interface NEATDecision {
   // Nuovo stato interno
   newInternalState: [number, number, number]
   newMemory: [number, number]
+
+  // === OUTPUT SENSI EVOLUTI ===
+  // Feromoni emessi
+  emitPheromoneAttract: number  // [0-1] Emetti feromone attrazione
+  emitPheromoneDanger: number   // [0-1] Emetti feromone pericolo
+  emitPheromoneTrail: number    // [0-1] Lascia scia chimica
+
+  // Risposte tattili
+  tactileSensitivity: number    // [0-1] Sensibilità tattile
+  tactileRetract: number        // [0-1] Ritrarre/chiudersi
+
+  // Risposte olfattive
+  smellFollow: number           // [0-1] Seguire odore
+  smellAvoid: number            // [0-1] Evitare odore
 }
 
 /**
@@ -1062,6 +1159,20 @@ export function decodeNEATOutputs(outputs: number[]): NEATDecision {
       Math.tanh(outputs[16] || 0),
       Math.tanh(outputs[17] || 0),
     ],
+
+    // === OUTPUT SENSI EVOLUTI ===
+    // Feromoni emessi: sigmoid -> [0, 1]
+    emitPheromoneAttract: sigmoid(outputs[18] || 0),
+    emitPheromoneDanger: sigmoid(outputs[19] || 0),
+    emitPheromoneTrail: sigmoid(outputs[20] || 0),
+
+    // Risposte tattili: sigmoid -> [0, 1]
+    tactileSensitivity: sigmoid(outputs[21] || 0),
+    tactileRetract: sigmoid(outputs[22] || 0),
+
+    // Risposte olfattive: sigmoid -> [0, 1]
+    smellFollow: sigmoid(outputs[23] || 0),
+    smellAvoid: sigmoid(outputs[24] || 0),
   }
 }
 

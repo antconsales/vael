@@ -1,17 +1,17 @@
 /**
  * VAEL - Simulation Manager
  *
- * Singleton che gestisce il loop di simulazione.
- * Mantiene il mondo in memoria e lo sincronizza con il database.
+ * Singleton that manages the simulation loop.
+ * Keeps the world in memory and syncs it with the database.
  *
- * ARCHITETTURA:
- * - Il mondo vive in memoria per performance
- * - Viene salvato su DB periodicamente
- * - Il tick loop gira indipendentemente dalle richieste HTTP
+ * ARCHITECTURE:
+ * - The world lives in memory for performance
+ * - Saved to DB periodically
+ * - The tick loop runs independently from HTTP requests
  *
- * NOTA: In produzione con Vercel/serverless, questo pattern non funziona.
- * Per deployment serverless, usare un worker esterno (es. Railway, Render)
- * o una soluzione edge come Durable Objects.
+ * NOTE: In production with Vercel/serverless, this pattern doesn't work.
+ * For serverless deployment, use an external worker (e.g., Railway, Render)
+ * or an edge solution like Durable Objects.
  */
 
 import { World, WorldEvent, UserAction } from './types'
@@ -31,6 +31,14 @@ import {
   logEventsBatch,
 } from './db'
 import { TIME, PERSISTENCE } from './engine/constants'
+import {
+  initBackupSystem,
+  tickBackup,
+  recoverWorld,
+  emergencyBackup,
+  getBackupStats,
+  type BackupStats,
+} from './engine/BackupSystem'
 
 // ============================================================================
 // TYPES
@@ -63,7 +71,7 @@ const setState = (s: SimulationState) => { globalThis.__vael_state = s }
 const getInterval = (): NodeJS.Timeout | null => globalThis.__vael_interval ?? null
 const setIntervalRef = (i: NodeJS.Timeout | null) => { globalThis.__vael_interval = i ?? undefined }
 
-/** Inizializza o ottieni la simulazione */
+/** Initialize or get the simulation */
 export function getSimulation(): SimulationState {
   if (!getState()) {
     initSimulation()
@@ -71,9 +79,9 @@ export function getSimulation(): SimulationState {
   return getState()!
 }
 
-/** Inizializza la simulazione */
+/** Initialize the simulation */
 function initSimulation(): void {
-  // Evita doppia inizializzazione
+  // Avoid double initialization
   if (getState()) {
     console.log('[VAEL] Simulation already initialized')
     return
@@ -84,14 +92,37 @@ function initSimulation(): void {
   // Init database
   initDatabase()
 
-  // Carica mondo esistente o creane uno nuovo
+  // Init backup system
+  initBackupSystem({
+    quickSaveInterval: 100,
+    hourlyIntervalMinutes: 60,
+    enableCompression: true,
+    onBackupComplete: (type, path) => {
+      console.log(`[VAEL] Backup completed: ${type} -> ${path}`)
+    },
+    onBackupError: (type, error) => {
+      console.error(`[VAEL] Backup error (${type}):`, error.message)
+    },
+  })
+
+  // Load existing world or create a new one
   let world = loadWorldState()
 
   if (!world) {
-    console.log('[VAEL] No existing world found, creating new one...')
-    world = createWorld()
-    saveWorldState(world)
-    createSnapshot(world, 'manual') // Snapshot iniziale
+    console.log('[VAEL] No database world found, trying backup recovery...')
+
+    // Try to recover from backup
+    const recovered = recoverWorld()
+    if (recovered) {
+      console.log(`[VAEL] Recovered world from backup at tick ${recovered.tick}`)
+      world = recovered.world
+      saveWorldState(world) // Sincronizza con DB
+    } else {
+      console.log('[VAEL] No backup found, creating new world...')
+      world = createWorld()
+      saveWorldState(world)
+      createSnapshot(world, 'manual') // Snapshot iniziale
+    }
   } else {
     console.log(`[VAEL] Loaded existing world at tick ${world.time.tick}`)
   }
@@ -105,7 +136,7 @@ function initSimulation(): void {
     subscribers: new Set(),
   })
 
-  // Avvia il loop automaticamente
+  // Start the loop automatically
   startSimulation()
 }
 
@@ -113,7 +144,7 @@ function initSimulation(): void {
 // SIMULATION CONTROL
 // ============================================================================
 
-/** Avvia il loop di simulazione */
+/** Start the simulation loop */
 export function startSimulation(): void {
   const state = getState()
   if (!state) {
@@ -129,7 +160,7 @@ export function startSimulation(): void {
   console.log('[VAEL] Starting simulation loop...')
   state.isRunning = true
 
-  // Pulisci eventuale interval precedente
+  // Clean up any previous interval
   const oldInterval = getInterval()
   if (oldInterval) {
     clearInterval(oldInterval)
@@ -141,7 +172,7 @@ export function startSimulation(): void {
   setIntervalRef(interval)
 }
 
-/** Ferma il loop di simulazione */
+/** Stop the simulation loop */
 export function stopSimulation(): void {
   const state = getState()
   if (!state || !state.isRunning) return
@@ -155,78 +186,99 @@ export function stopSimulation(): void {
     setIntervalRef(null)
   }
 
-  // Salva stato finale
+  // Save final state
   saveWorldState(state.world)
 }
 
-/** Esegue un tick manuale (utile per testing) */
-export function manualTick(): void {
+/** Execute a manual tick (useful for testing) */
+export async function manualTick(): Promise<void> {
   if (!getState()) {
     initSimulation()
   }
-  performTick()
+  await performTick()
 }
 
 // ============================================================================
 // TICK EXECUTION
 // ============================================================================
 
-function performTick(): void {
+async function performTick(): Promise<void> {
   const state = getState()
   if (!state) return
 
   const startTime = Date.now()
 
-  // Esegui tick del mondo
-  const result = worldTick(state.world)
+  try {
+    // Execute world tick (now async for streaming integration)
+    const result = await worldTick(state.world)
 
-  // Aggiorna stato
-  state.world = result.world
-  state.lastTickTime = startTime
-  state.tickCount++
-  state.pendingEvents.push(...result.events)
+    // Update state
+    state.world = result.world
+    state.lastTickTime = startTime
+    state.tickCount++
+    state.pendingEvents.push(...result.events)
 
-  // Log eventi significativi
-  const significantEvents = result.events.filter(e =>
-    ['birth', 'transcendence', 'bond_formed', 'era_change', 'user_gift', 'user_stimulus', 'user_spawn'].includes(e.type)
-  )
+    // Log eventi significativi
+    const significantEvents = result.events.filter((e: { type: string }) =>
+      ['birth', 'transcendence', 'bond_formed', 'era_change', 'user_gift', 'user_stimulus', 'user_spawn'].includes(e.type)
+    )
 
-  if (significantEvents.length > 0) {
-    logEventsBatch(state.world.worldId, significantEvents)
-  }
+    if (significantEvents.length > 0) {
+      logEventsBatch(state.world.worldId, significantEvents)
+    }
 
-  // Salva su DB periodicamente
-  if (state.tickCount % 10 === 0) {
-    saveWorldState(state.world)
-  }
+    // === BACKUP SYSTEM ===
+    // Esegue backup automatici (memory ogni tick, altri periodici)
+    await tickBackup(state.world)
 
-  // Crea snapshot periodicamente
-  if (state.world.time.tick % PERSISTENCE.SNAPSHOT_INTERVAL_TICKS === 0) {
-    createSnapshot(state.world, 'periodic')
-    console.log(`[VAEL] Created periodic snapshot at tick ${state.world.time.tick}`)
-  }
+    // Salva su DB periodicamente
+    if (state.tickCount % 10 === 0) {
+      saveWorldState(state.world)
+    }
 
-  // Notifica subscribers
-  if (state.subscribers.size > 0) {
-    const snapshot = createWorldSnapshot(state.world)
-    for (const callback of state.subscribers) {
-      try {
-        callback(snapshot)
-      } catch (e) {
-        console.error('[VAEL] Subscriber error:', e)
+    // Crea snapshot periodicamente
+    if (state.world.time.tick % PERSISTENCE.SNAPSHOT_INTERVAL_TICKS === 0) {
+      createSnapshot(state.world, 'periodic')
+      console.log(`[VAEL] Created periodic snapshot at tick ${state.world.time.tick}`)
+    }
+
+    // Notifica subscribers
+    if (state.subscribers.size > 0) {
+      const snapshot = createWorldSnapshot(state.world)
+      for (const callback of state.subscribers) {
+        try {
+          callback(snapshot)
+        } catch (e) {
+          console.error('[VAEL] Subscriber error:', e)
+        }
       }
     }
-  }
 
-  // Log periodico
-  if (state.tickCount % 100 === 0) {
-    const elapsed = Date.now() - startTime
-    console.log(
-      `[VAEL] Tick ${state.world.time.tick} | ` +
-      `Pop: ${state.world.stats.population} | ` +
-      `Gen: ${state.world.stats.maxGeneration} | ` +
-      `Time: ${elapsed}ms`
-    )
+    // Log periodico
+    if (state.tickCount % 100 === 0) {
+      const elapsed = Date.now() - startTime
+      console.log(
+        `[VAEL] Tick ${state.world.time.tick} | ` +
+        `Pop: ${state.world.stats.population} | ` +
+        `Gen: ${state.world.stats.maxGeneration} | ` +
+        `Time: ${elapsed}ms`
+      )
+    }
+
+  } catch (error) {
+    // === CRITICAL ERROR HANDLING ===
+    // Se il tick fallisce, esegui emergency backup
+    console.error('[VAEL] CRITICAL: Tick failed with error:', error)
+
+    try {
+      await emergencyBackup(state.world)
+      console.warn('[VAEL] Emergency backup created after tick failure')
+    } catch (backupError) {
+      console.error('[VAEL] Emergency backup also failed:', backupError)
+    }
+
+    // Don't re-throw the error - the world must continue
+    // The next tick might work
   }
 }
 
@@ -234,34 +286,39 @@ function performTick(): void {
 // PUBLIC API
 // ============================================================================
 
-/** Ottieni snapshot corrente del mondo */
+/** Get current world snapshot */
 export function getWorldSnapshot() {
   const sim = getSimulation()
   return createWorldSnapshot(sim.world)
 }
 
-/** Ottieni stato completo (per debug/admin) */
+/** Get backup system statistics */
+export function getSimulationBackupStats(): BackupStats {
+  return getBackupStats()
+}
+
+/** Get full state (for debug/admin) */
 export function getFullWorldState(): World {
   const sim = getSimulation()
   return sim.world
 }
 
-/** Processa un'azione utente */
+/** Process a user action */
 export function handleUserAction(action: UserAction): WorldEvent {
   const sim = getSimulation()
   const result = processUserAction(sim.world, action)
   sim.world = result.world
 
-  // Log l'evento
+  // Log the event
   logEventsBatch(sim.world.worldId, [result.event])
 
-  // Salva immediatamente per azioni utente
+  // Save immediately for user actions
   saveWorldState(sim.world)
 
   return result.event
 }
 
-/** Ottieni dettagli di un'Anima specifica */
+/** Get details of a specific Anima */
 export function getAnimaDetails(animaId: string) {
   const sim = getSimulation()
   const anima = sim.world.animae.find(a => a.id === animaId)
@@ -274,7 +331,7 @@ export function getAnimaDetails(animaId: string) {
   }
 }
 
-/** Aggiorna un'Anima nella simulazione */
+/** Update an Anima in the simulation */
 export function updateAnima(updatedAnima: import('./types').Anima): void {
   const sim = getSimulation()
   const index = sim.world.animae.findIndex(a => a.id === updatedAnima.id)
@@ -295,7 +352,7 @@ function getZoneForPosition(pos: { x: number; y: number }): string {
   return 'void'
 }
 
-/** Ottieni lo stato cognitivo completo di un'Anima */
+/** Get the complete cognitive state of an Anima */
 export function getAnimaCognitiveState(animaId: string) {
   const sim = getSimulation()
   const anima = sim.world.animae.find(a => a.id === animaId)
@@ -304,7 +361,7 @@ export function getAnimaCognitiveState(animaId: string) {
 
   const cogState = getCognitiveState(anima, sim.world.time.tick)
 
-  // Restituisce un riepilogo leggibile dello stato cognitivo
+  // Returns a readable summary of the cognitive state
   return {
     consciousness: {
       awarenessLevel: cogState.consciousness.awarenessLevel,
@@ -340,13 +397,13 @@ export function getAnimaCognitiveState(animaId: string) {
   }
 }
 
-/** Ottieni eventi recenti */
+/** Get recent events */
 export function getRecentWorldEvents(limit: number = 20): WorldEvent[] {
   const sim = getSimulation()
   return sim.pendingEvents.slice(-limit)
 }
 
-/** Iscriviti agli aggiornamenti */
+/** Subscribe to updates */
 export function subscribeToUpdates(
   callback: (snapshot: ReturnType<typeof createWorldSnapshot>) => void
 ): () => void {
@@ -358,7 +415,7 @@ export function subscribeToUpdates(
   }
 }
 
-/** Ottieni statistiche della simulazione */
+/** Get simulation statistics */
 export function getSimulationStats() {
   const sim = getSimulation()
 

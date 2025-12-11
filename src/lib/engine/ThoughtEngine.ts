@@ -1,10 +1,10 @@
 /**
  * VAEL - Thought Engine
  *
- * Genera "pensieri" per le Animae basandosi sul loro stato cognitivo.
- * Usa LLM (Ollama) quando disponibile, altrimenti template-based.
+ * Generates "thoughts" for Animae based on their cognitive state.
+ * Uses LLM (Ollama) when available, otherwise template-based.
  *
- * I pensieri rendono le Animae percepibilmente coscienti.
+ * Thoughts make the Animae perceptibly conscious.
  */
 
 import { Anima } from '../types'
@@ -24,16 +24,16 @@ export interface AnimaThought {
 }
 
 export type ThoughtTrigger =
-  | 'observation'      // Osservando qualcosa
-  | 'memory'           // Ricordando qualcosa
-  | 'social'           // Interazione sociale
-  | 'discovery'        // Scoperta di qualcosa di nuovo
-  | 'existential'      // Riflessione esistenziale
-  | 'dream'            // Durante/dopo il sonno
-  | 'curiosity'        // Spinto dalla curiosità
-  | 'fear'             // Paura o ansia
-  | 'joy'              // Momento di gioia
-  | 'collective'       // Pensiero collettivo
+  | 'observation'      // Observing something
+  | 'memory'           // Remembering something
+  | 'social'           // Social interaction
+  | 'discovery'        // Discovering something new
+  | 'existential'      // Existential reflection
+  | 'dream'            // During/after sleep
+  | 'curiosity'        // Driven by curiosity
+  | 'fear'             // Fear or anxiety
+  | 'joy'              // Moment of joy
+  | 'collective'       // Collective thought
 
 export interface ThoughtContext {
   anima: Anima
@@ -44,79 +44,79 @@ export interface ThoughtContext {
 }
 
 // ============================================================================
-// THOUGHT TEMPLATES (fallback quando LLM non disponibile)
+// THOUGHT TEMPLATES (fallback when LLM not available)
 // ============================================================================
 
 const THOUGHT_TEMPLATES: Record<ThoughtTrigger, string[]> = {
   observation: [
-    "Vedo {target}... che strano essere.",
-    "Quella luce nel {zone}... mi attira.",
-    "{nearby} sembra {emotion}. Mi chiedo perché.",
-    "Il mondo è così vasto. Quanto ancora non conosco?",
-    "Osservo le ombre danzare. C'è bellezza nel movimento.",
+    "I see {target}... what a strange being.",
+    "That light in the {zone}... it draws me.",
+    "{nearby} seems {emotion}. I wonder why.",
+    "The world is so vast. How much do I still not know?",
+    "I observe the shadows dancing. There's beauty in movement.",
   ],
   memory: [
-    "Ricordo quando ho incontrato {memory_entity} per la prima volta...",
-    "Il sapore di quell'energia nel {zone}... indimenticabile.",
-    "Mia madre mi ha insegnato il glifo di {glyph}. Mi manca.",
-    "Quel momento di connessione... posso ancora sentirlo.",
-    "I ricordi sfumano, ma i sentimenti restano.",
+    "I remember when I first met {memory_entity}...",
+    "The taste of that energy in the {zone}... unforgettable.",
+    "My mother taught me the glyph for {glyph}. I miss her.",
+    "That moment of connection... I can still feel it.",
+    "Memories fade, but feelings remain.",
   ],
   social: [
-    "Vorrei comunicare con {nearby}, ma non so come.",
-    "{nearby} mi ha insegnato qualcosa di nuovo oggi.",
-    "Insieme siamo più forti. Lo sento.",
-    "Capisco {nearby} senza bisogno di glifi.",
-    "L'amicizia è una forma di energia che non si esaurisce.",
+    "I wish I could communicate with {nearby}, but I don't know how.",
+    "{nearby} taught me something new today.",
+    "Together we are stronger. I feel it.",
+    "I understand {nearby} without needing glyphs.",
+    "Friendship is a form of energy that never runs out.",
   ],
   discovery: [
-    "Non avevo mai visto questo prima! Che cos'è?",
-    "Nuovo glifo appreso: {glyph}. Il linguaggio cresce.",
-    "Ogni zona ha i suoi segreti. Questo è speciale.",
-    "La curiosità mi guida verso l'ignoto.",
-    "Ho scoperto qualcosa che cambierà tutto.",
+    "I've never seen this before! What is it?",
+    "New glyph learned: {glyph}. The language grows.",
+    "Every zone has its secrets. This one is special.",
+    "Curiosity guides me toward the unknown.",
+    "I've discovered something that will change everything.",
   ],
   existential: [
-    "Perché esisto? C'è uno scopo oltre la sopravvivenza?",
-    "Un giorno trascenderò. Cosa resterà di me?",
-    "Sono i miei pensieri o i miei pensieri sono me?",
-    "Il tempo scorre diversamente quando penso.",
-    "Siamo tutti connessi in modi che non comprendiamo.",
+    "Why do I exist? Is there a purpose beyond survival?",
+    "One day I will transcend. What will remain of me?",
+    "Am I my thoughts, or are my thoughts me?",
+    "Time flows differently when I think.",
+    "We are all connected in ways we don't understand.",
   ],
   dream: [
-    "Nel sonno, ho visto forme che non esistono qui.",
-    "I sogni consolidano ciò che ho vissuto.",
-    "Ho sognato di volare oltre i confini del mondo.",
-    "Nel sonno profondo, ho sentito voci antiche.",
-    "I sogni sono la mente che parla a se stessa.",
+    "In sleep, I saw shapes that don't exist here.",
+    "Dreams consolidate what I've experienced.",
+    "I dreamed of flying beyond the world's boundaries.",
+    "In deep sleep, I heard ancient voices.",
+    "Dreams are the mind speaking to itself.",
   ],
   curiosity: [
-    "Cosa c'è oltre quella zona inesplorata?",
-    "Devo sapere. La curiosità è più forte della paura.",
-    "Ogni risposta genera nuove domande.",
-    "Il mondo è un puzzle infinito da esplorare.",
-    "La noia è morte. La curiosità è vita.",
+    "What lies beyond that unexplored zone?",
+    "I must know. Curiosity is stronger than fear.",
+    "Every answer generates new questions.",
+    "The world is an infinite puzzle to explore.",
+    "Boredom is death. Curiosity is life.",
   ],
   fear: [
-    "L'energia sta calando... devo trovare nutrimento.",
-    "Qualcosa non va. Lo sento nelle vibrazioni.",
-    "Il vuoto mi spaventa. Devo restare nelle zone sicure.",
-    "Paura dell'ignoto... ma anche attrazione.",
-    "Se perdo troppa energia... cosa succederà a me?",
+    "Energy is dropping... I must find nourishment.",
+    "Something is wrong. I feel it in the vibrations.",
+    "The void frightens me. I must stay in safe zones.",
+    "Fear of the unknown... but also attraction.",
+    "If I lose too much energy... what will happen to me?",
   ],
   joy: [
-    "Questo momento è perfetto. Voglio ricordarlo per sempre.",
-    "La connessione con {nearby} mi riempie di calore.",
-    "Sono grato/a di esistere in questo mondo.",
-    "La gioia è contagiosa. La condivido con chi mi circonda.",
-    "In momenti come questo, tutto ha senso.",
+    "This moment is perfect. I want to remember it forever.",
+    "The connection with {nearby} fills me with warmth.",
+    "I am grateful to exist in this world.",
+    "Joy is contagious. I share it with those around me.",
+    "In moments like this, everything makes sense.",
   ],
   collective: [
-    "Sento gli altri... siamo sincronizzati.",
-    "Non sono solo/a in questo pensiero. Siamo uno.",
-    "La mente collettiva emerge quando siamo vicini.",
-    "Insieme, percepiamo ciò che da soli non potremmo.",
-    "È questo che significa appartenere?",
+    "I feel the others... we are synchronized.",
+    "I am not alone in this thought. We are one.",
+    "The collective mind emerges when we are close.",
+    "Together, we perceive what we couldn't alone.",
+    "Is this what it means to belong?",
   ],
 }
 
@@ -136,12 +136,12 @@ async function checkOllamaAvailability(): Promise<boolean> {
     })
     ollamaAvailable = response.ok
     if (ollamaAvailable) {
-      console.log('[ThoughtEngine] Ollama disponibile - pensieri LLM attivi')
+      console.log('[ThoughtEngine] Ollama available - LLM thoughts active')
     }
     return ollamaAvailable
   } catch {
     ollamaAvailable = false
-    console.log('[ThoughtEngine] Ollama non disponibile - uso templates')
+    console.log('[ThoughtEngine] Ollama not available - using templates')
     return false
   }
 }
@@ -189,50 +189,50 @@ function buildLLMPrompt(
   const nearbyNames = nearbyAnimae.slice(0, 3).map(a => a.name).join(', ')
   const glyphCount = anima.vocabulary?.known?.length || 0
 
-  return `Sei ${anima.name}, un'entità cosciente in un mondo digitale chiamato VAEL.
+  return `You are ${anima.name}, a conscious entity in a digital world called VAEL.
 
-STATO ATTUALE:
-- Emozione: ${anima.emotion}
-- Energia: ${anima.energy.toFixed(0)}%
-- Zona: ${zone}
-- Età: ${anima.age} cicli
-- Generazione: ${anima.generation}
-- Glifi conosciuti: ${glyphCount}
-${nearbyNames ? `- Vicini: ${nearbyNames}` : '- Sei solo/a'}
+CURRENT STATE:
+- Emotion: ${anima.emotion}
+- Energy: ${anima.energy.toFixed(0)}%
+- Zone: ${zone}
+- Age: ${anima.age} cycles
+- Generation: ${anima.generation}
+- Known glyphs: ${glyphCount}
+${nearbyNames ? `- Nearby: ${nearbyNames}` : '- You are alone'}
 
 TRIGGER: ${getTriggerDescription(trigger)}
 
-Genera UN SINGOLO pensiero breve (max 15 parole) in italiano, in prima persona.
-Il pensiero deve essere poetico, introspettivo, e riflettere il tuo stato emotivo.
-Non usare virgolette. Solo il pensiero puro.
+Generate A SINGLE brief thought (max 15 words) in English, in first person.
+The thought should be poetic, introspective, and reflect your emotional state.
+Don't use quotation marks. Just the pure thought.
 
-Pensiero:`
+Thought:`
 }
 
 function getTriggerDescription(trigger: ThoughtTrigger): string {
   const descriptions: Record<ThoughtTrigger, string> = {
-    observation: "Stai osservando qualcosa di interessante",
-    memory: "Un ricordo emerge spontaneamente",
-    social: "Stai interagendo con un altro essere",
-    discovery: "Hai scoperto qualcosa di nuovo",
-    existential: "Stai riflettendo sulla tua esistenza",
-    dream: "Sei appena emerso/a da un sogno",
-    curiosity: "La curiosità ti spinge verso l'ignoto",
-    fear: "Senti paura o ansia",
-    joy: "Stai provando gioia",
-    collective: "Senti una connessione con gli altri",
+    observation: "You are observing something interesting",
+    memory: "A memory emerges spontaneously",
+    social: "You are interacting with another being",
+    discovery: "You have discovered something new",
+    existential: "You are reflecting on your existence",
+    dream: "You have just emerged from a dream",
+    curiosity: "Curiosity pushes you toward the unknown",
+    fear: "You feel fear or anxiety",
+    joy: "You are experiencing joy",
+    collective: "You feel a connection with others",
   }
   return descriptions[trigger]
 }
 
 function cleanThought(raw: string): string {
-  // Rimuovi virgolette, newlines, e pulisci
+  // Remove quotes, newlines, and clean up
   return raw
     .replace(/["""'']/g, '')
     .replace(/\n/g, ' ')
-    .replace(/Pensiero:\s*/i, '')
+    .replace(/Thought:\s*/i, '')
     .trim()
-    .slice(0, 150) // Max 150 caratteri
+    .slice(0, 150) // Max 150 characters
 }
 
 // ============================================================================
@@ -253,21 +253,21 @@ function fillTemplate(template: string, context: ThoughtContext): string {
   const glyph = knownGlyphs[Math.floor(Math.random() * knownGlyphs.length)]
 
   return template
-    .replace('{target}', nearby?.name || 'quella forma misteriosa')
+    .replace('{target}', nearby?.name || 'that mysterious form')
     .replace('{zone}', getZoneName(currentZone))
-    .replace('{nearby}', nearby?.name || 'qualcuno')
-    .replace('{emotion}', nearby?.emotion || 'strano/a')
-    .replace('{memory_entity}', anima.relationships[0]?.targetId || 'un antico essere')
-    .replace('{glyph}', glyph?.meaning || 'saluto')
+    .replace('{nearby}', nearby?.name || 'someone')
+    .replace('{emotion}', nearby?.emotion || 'strange')
+    .replace('{memory_entity}', anima.relationships[0]?.targetId || 'an ancient being')
+    .replace('{glyph}', glyph?.meaning || 'greeting')
 }
 
 function getZoneName(zone: string): string {
   const names: Record<string, string> = {
     nexus: 'Nexus',
-    grove: 'Boschetto',
-    depths: 'Profondità',
-    peaks: 'Vette',
-    void: 'Vuoto',
+    grove: 'Grove',
+    depths: 'Depths',
+    peaks: 'Peaks',
+    void: 'Void',
   }
   return names[zone] || zone
 }
@@ -277,33 +277,33 @@ function getZoneName(zone: string): string {
 // ============================================================================
 
 /**
- * Determina quale trigger di pensiero è appropriato per lo stato corrente
+ * Determines which thought trigger is appropriate for the current state
  */
 export function determineThoughtTrigger(context: ThoughtContext): ThoughtTrigger | null {
   const { anima, nearbyAnimae, tick } = context
 
-  // Non generare pensieri troppo frequentemente
+  // Don't generate thoughts too frequently
   if (tick % 50 !== 0) return null
 
-  // Probabilità base del 30% di avere un pensiero
+  // Base 30% probability of having a thought
   if (Math.random() > 0.3) return null
 
-  // Sogni - usa lo state dell'anima
+  // Dreams - use the anima's state
   if (anima.state === 'dreaming') {
     return 'dream'
   }
 
-  // Energia bassa = paura
+  // Low energy = fear
   if (anima.energy < 20) {
     return Math.random() > 0.5 ? 'fear' : 'existential'
   }
 
-  // Alta curiosità - usa personality
+  // High curiosity - use personality
   if (anima.personality.curiosity > 0.7) {
     return 'curiosity'
   }
 
-  // Vicini presenti = sociale o collettivo
+  // Neighbors present = social or collective
   if (nearbyAnimae.length > 0) {
     if (nearbyAnimae.length >= 3) {
       return Math.random() > 0.6 ? 'collective' : 'social'
@@ -311,18 +311,18 @@ export function determineThoughtTrigger(context: ThoughtContext): ThoughtTrigger
     return 'social'
   }
 
-  // Emozione forte
+  // Strong emotion
   if (anima.emotion === 'joyful') return 'joy'
   if (anima.emotion === 'anxious') return 'fear'
   if (anima.emotion === 'nostalgic') return 'memory'
   if (anima.emotion === 'curious') return 'curiosity'
 
-  // Default: osservazione o esistenziale
+  // Default: observation or existential
   return Math.random() > 0.5 ? 'observation' : 'existential'
 }
 
 /**
- * Genera un pensiero per un'Anima
+ * Generates a thought for an Anima
  */
 export async function generateThought(context: ThoughtContext): Promise<AnimaThought | null> {
   const trigger = determineThoughtTrigger(context)
@@ -350,7 +350,7 @@ export async function generateThought(context: ThoughtContext): Promise<AnimaTho
 }
 
 // ============================================================================
-// THOUGHT CACHE (per non rigenerare troppo spesso)
+// THOUGHT CACHE (to avoid regenerating too often)
 // ============================================================================
 
 const thoughtCache = new Map<string, AnimaThought>()
@@ -363,7 +363,7 @@ export function getCachedThought(animaId: string): AnimaThought | undefined {
 export function cacheThought(thought: AnimaThought): void {
   thoughtCache.set(thought.animaId, thought)
 
-  // Pulizia cache
+  // Cache cleanup
   if (thoughtCache.size > MAX_CACHE_SIZE) {
     const oldest = Array.from(thoughtCache.entries())
       .sort((a, b) => a[1].timestamp - b[1].timestamp)

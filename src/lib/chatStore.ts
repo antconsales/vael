@@ -1,13 +1,13 @@
 /**
  * VAEL - Chat Store
  *
- * Store in memoria per messaggi chat, boost e comandi.
- * In produzione potrebbe essere sostituito con Redis o DB.
+ * In-memory store for chat messages, boosts, and commands.
+ * In production could be replaced with Redis or DB.
  *
- * Il sistema di boost:
- * - Ogni donazione/sub/bits aggiunge "energia cosmica"
- * - L'energia cosmica decay nel tempo
- * - Viene usata per aumentare risorse del mondo
+ * The boost system:
+ * - Each donation/sub/bits adds "cosmic energy"
+ * - Cosmic energy decays over time
+ * - Used to increase world resources
  */
 
 // ============================================================================
@@ -57,15 +57,15 @@ export interface CommandResult {
 // ============================================================================
 
 const BOOST_RATES = {
-  // Quanto "energia cosmica" per unita di valuta
-  donation: 1, // 1 EUR/USD = 1 energia
-  subscription: 5, // 1 sub = 5 energia
-  bits: 0.01, // 100 bits = 1 energia
-  superchat: 1, // 1 EUR/USD = 1 energia
-  gift: 3, // 1 gift sub = 3 energia
+  // How much "cosmic energy" per currency unit
+  donation: 1, // 1 EUR/USD = 1 energy
+  subscription: 5, // 1 sub = 5 energy
+  bits: 0.01, // 100 bits = 1 energy
+  superchat: 1, // 1 EUR/USD = 1 energy
+  gift: 3, // 1 gift sub = 3 energy
 }
 
-// Decay: dopo quanto tempo (ms) l'energia decade del 50%
+// Decay: after how long (ms) the energy decays by 50%
 const BOOST_HALF_LIFE_MS = 60 * 60 * 1000 // 1 ora
 
 // ============================================================================
@@ -153,7 +153,7 @@ class ChatStore {
     this.addMessage({
       platform: 'system',
       username: 'VAEL',
-      message: `${params.username} ha donato energia cosmica! +${energyAdded}`,
+      message: `${params.username} donated cosmic energy! +${energyAdded}`,
       isCommand: false,
     })
 
@@ -168,7 +168,7 @@ class ChatStore {
     return Math.round(this.totalBoostEnergy)
   }
 
-  // Consumare boost per azioni mondo (chiamato dalla simulazione)
+  // Consume boost for world actions (called by simulation)
   consumeBoost(amount: number): number {
     const consumed = Math.min(amount, this.totalBoostEnergy)
     this.totalBoostEnergy -= consumed
@@ -247,7 +247,7 @@ export async function processCommand(request: CommandRequest): Promise<CommandRe
     default:
       result = {
         success: false,
-        message: `Comando sconosciuto: !${command}. Usa !help per la lista comandi.`,
+        message: `Unknown command: !${command}. Use !help for the command list.`,
       }
   }
 
@@ -264,7 +264,7 @@ export async function processCommand(request: CommandRequest): Promise<CommandRe
 function handleHelp(): CommandResult {
   return {
     success: true,
-    message: 'Comandi: !stats, !spawn (sub), !energy [zona], !observe [nome]',
+    message: 'Commands: !stats, !spawn (sub), !energy [zone], !observe [name]',
     action: 'help',
   }
 }
@@ -279,7 +279,7 @@ async function handleStats(): Promise<CommandResult> {
       const s = data.data.stats
       return {
         success: true,
-        message: `Era: ${s.eraName} | Pop: ${s.population} | Gen: ${s.maxGeneration} | Energia: ${Math.round(s.averageEnergy)}%`,
+        message: `Era: ${s.eraName} | Pop: ${s.population} | Gen: ${s.maxGeneration} | Energy: ${Math.round(s.averageEnergy)}%`,
         action: 'stats',
         data: s,
       }
@@ -287,12 +287,12 @@ async function handleStats(): Promise<CommandResult> {
 
     return {
       success: false,
-      message: 'Impossibile recuperare statistiche',
+      message: 'Unable to retrieve statistics',
     }
   } catch {
     return {
       success: false,
-      message: 'Errore connessione al mondo',
+      message: 'Error connecting to the world',
     }
   }
 }
@@ -307,7 +307,7 @@ async function handleSpawn(
   if (!isSubscriber && !isModerator) {
     return {
       success: false,
-      message: 'Solo subscriber e donatori possono fare spawn!',
+      message: 'Only subscribers and donors can spawn!',
     }
   }
 
@@ -327,7 +327,7 @@ async function handleSpawn(
     if (data.success) {
       return {
         success: true,
-        message: `${username} ha creato una nuova Anima nel mondo!`,
+        message: `${username} created a new Anima in the world!`,
         action: 'spawn',
         data: data.anima,
       }
@@ -335,12 +335,12 @@ async function handleSpawn(
 
     return {
       success: false,
-      message: data.error || 'Impossibile creare Anima',
+      message: data.error || 'Unable to create Anima',
     }
   } catch {
     return {
       success: false,
-      message: 'Errore durante la creazione',
+      message: 'Error during creation',
     }
   }
 }
@@ -352,7 +352,7 @@ async function handleEnergy(username: string, args: string[]): Promise<CommandRe
   if (!validZones.includes(zone)) {
     return {
       success: false,
-      message: `Zona non valida. Zone: ${validZones.join(', ')}`,
+      message: `Invalid zone. Zones: ${validZones.join(', ')}`,
     }
   }
 
@@ -372,19 +372,19 @@ async function handleEnergy(username: string, args: string[]): Promise<CommandRe
     if (data.success) {
       return {
         success: true,
-        message: `${username} ha donato energia alla zona ${zone}!`,
+        message: `${username} donated energy to zone ${zone}!`,
         action: 'energy',
       }
     }
 
     return {
       success: false,
-      message: data.error || 'Impossibile donare energia',
+      message: data.error || 'Unable to donate energy',
     }
   } catch {
     return {
       success: false,
-      message: 'Errore durante la donazione',
+      message: 'Error during donation',
     }
   }
 }
@@ -395,7 +395,7 @@ async function handleObserve(args: string[]): Promise<CommandResult> {
   if (!name) {
     return {
       success: false,
-      message: 'Specifica il nome di un\'Anima da osservare',
+      message: 'Specify the name of an Anima to observe',
     }
   }
 
@@ -407,7 +407,7 @@ async function handleObserve(args: string[]): Promise<CommandResult> {
     if (!worldData.success) {
       return {
         success: false,
-        message: 'Impossibile accedere al mondo',
+        message: 'Unable to access the world',
       }
     }
 
@@ -419,7 +419,7 @@ async function handleObserve(args: string[]): Promise<CommandResult> {
     if (!anima) {
       return {
         success: false,
-        message: `Nessuna Anima trovata con nome "${name}"`,
+        message: `No Anima found with name "${name}"`,
       }
     }
 
@@ -442,7 +442,7 @@ async function handleObserve(args: string[]): Promise<CommandResult> {
   } catch {
     return {
       success: false,
-      message: 'Errore durante l\'osservazione',
+      message: 'Error during observation',
     }
   }
 }
@@ -474,8 +474,8 @@ function parseTraits(args: string[]): Record<string, number> | undefined {
 // ============================================================================
 
 /**
- * Chiamato dalla simulazione per applicare boost al mondo.
- * Restituisce moltiplicatori per vari aspetti della simulazione.
+ * Called by simulation to apply boosts to the world.
+ * Returns multipliers for various aspects of the simulation.
  */
 export function getBoostModifiers(): {
   energyMultiplier: number
@@ -488,17 +488,17 @@ export function getBoostModifiers(): {
   const boostFactor = Math.log10(boost + 1) / 2
 
   return {
-    // Più energia disponibile nel mondo
+    // More energy available in the world
     energyMultiplier: 1 + boostFactor * 0.5,
-    // Nascite leggermente più frequenti
+    // Slightly more frequent births
     birthMultiplier: 1 + boostFactor * 0.3,
-    // Evoluzione/mutazioni più interessanti
+    // More interesting evolution/mutations
     evolutionMultiplier: 1 + boostFactor * 0.2,
   }
 }
 
 /**
- * Wrapper per addBoost esportato per l'uso nelle route API.
+ * Wrapper for addBoost exported for use in API routes.
  */
 export async function addBoost(params: {
   platform: BoostEvent['platform']

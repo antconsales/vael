@@ -73,6 +73,13 @@ export interface AnimaSnapshot {
   voice?: AnimaVoice
   /** NEAT genome per visualizzazione rete neurale */
   genome?: NEATGenome
+  /** Segnali neurali emessi (per vocalizzazione evoluta) */
+  signals?: {
+    signal1: number
+    signal2: number
+    signal3: number
+    signal4: number
+  }
 }
 
 export interface WorldTime {

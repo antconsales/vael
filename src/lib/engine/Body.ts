@@ -572,112 +572,208 @@ export function calculateBiomeSurvivalCost(
 }
 
 // ============================================================================
-// SISTEMA 2.5D - PROFONDITÀ
+// SISTEMA 3D CONTINUO - PROFONDITÀ
 // ============================================================================
 
 /**
- * Layer di profondità:
- * -1: Sotterraneo (underground) - radici, creature scavatrici
- *  0: Superficie (surface) - la maggior parte delle Animae
- * +1: Aria (air) - creature volanti
+ * Sistema 3D continuo per movimento fluido nello spazio:
+ *
+ * RANGE PROFONDITÀ: -3 a +5
+ * -3 a -1: Sotterraneo (underground) - radici, creature scavatrici
+ * -1 a +1: Superficie (surface) - la maggior parte delle Animae
+ * +1 a +3: Aria bassa (low air) - creature volanti
+ * +3 a +5: Alta quota (high air) - creature molto adattate al volo
+ *
+ * Il movimento verticale è CONTINUO, non discreto!
  */
+
+export const DEPTH_LIMITS = {
+  MIN_DEPTH: -3,
+  MAX_DEPTH: 5,
+  SURFACE_RANGE: { min: -1, max: 1 },
+  UNDERGROUND_RANGE: { min: -3, max: -1 },
+  AIR_RANGE: { min: 1, max: 5 },
+}
 
 /**
- * Verifica se un'Anima può accedere a un certo livello di profondità.
- * Basato sulle appendici disponibili.
+ * Calcola il depth massimo raggiungibile basato su appendici.
+ * Ritorna range [minDepth, maxDepth] accessibile.
  */
-export function canAccessDepth(body: Body, targetDepth: number): boolean {
+export function getAccessibleDepthRange(body: Body): { min: number; max: number } {
   const appendageTypes = body.appendages.map(a => a.type)
 
-  switch (targetDepth) {
-    case 1: // Aria
-      // Serve ali, membrane, o jet per volare
-      const canFly = appendageTypes.some(t =>
-        ['wing', 'membrane', 'jet'].includes(t)
-      )
-      // O adattamento aereo sufficiente
-      return canFly || body.aerialAdaptation > 0.5
+  // Base: tutti possono stare in superficie [-0.5, 0.5]
+  let minDepth = -0.5
+  let maxDepth = 0.5
 
-    case -1: // Sotterraneo
-      // Serve radici, biolume (per vedere al buio), o voidtouch
-      const canBurrow = appendageTypes.some(t =>
-        ['root', 'biolume', 'voidtouch', 'pseudopod'].includes(t)
-      )
-      return canBurrow
+  // Volo - espande verso l'alto
+  const hasFlightAppendages = appendageTypes.some(t =>
+    ['wing', 'membrane', 'jet'].includes(t)
+  )
+  if (hasFlightAppendages || body.aerialAdaptation > 0.3) {
+    // Altezza massima dipende da adattamento aereo
+    maxDepth = 1 + body.aerialAdaptation * 4 // Max +5 con adattamento pieno
+  }
 
-    case 0: // Superficie
-      // Tutti possono stare in superficie
-      return true
+  // Scavo - espande verso il basso
+  const hasDiggingAppendages = appendageTypes.some(t =>
+    ['root', 'biolume', 'voidtouch', 'pseudopod'].includes(t)
+  )
+  if (hasDiggingAppendages) {
+    minDepth = -3 // Può scendere fino a -3
+  }
 
-    default:
-      return false
+  // Nuotatori possono andare un po' sotto la superficie
+  const hasSwimmingAppendages = appendageTypes.some(t =>
+    ['fin', 'cilia', 'paddle', 'tentacle'].includes(t)
+  )
+  if (hasSwimmingAppendages || body.aquaticAdaptation > 0.3) {
+    minDepth = Math.min(minDepth, -1 - body.aquaticAdaptation)
+  }
+
+  return {
+    min: clamp(minDepth, DEPTH_LIMITS.MIN_DEPTH, DEPTH_LIMITS.MAX_DEPTH),
+    max: clamp(maxDepth, DEPTH_LIMITS.MIN_DEPTH, DEPTH_LIMITS.MAX_DEPTH),
   }
 }
 
 /**
+ * Verifica se un'Anima può accedere a un certo livello di profondità.
+ * ORA LAVORA CON DEPTH CONTINUO!
+ */
+export function canAccessDepth(body: Body, targetDepth: number): boolean {
+  const range = getAccessibleDepthRange(body)
+  return targetDepth >= range.min && targetDepth <= range.max
+}
+
+/**
  * Calcola il costo energetico per cambiare profondità.
+ * ORA PROPORZIONALE ALLA DISTANZA (movimento continuo).
  */
 export function getDepthChangeCost(
   body: Body,
   currentDepth: number,
   targetDepth: number
 ): number {
-  if (currentDepth === targetDepth) return 0
+  const deltaDepth = Math.abs(targetDepth - currentDepth)
+  if (deltaDepth < 0.01) return 0
 
-  const baseCost = 5 // Costo base per cambiare layer
+  const baseCostPerUnit = 1 // Costo per unità di depth
 
-  // Salire richiede più energia
+  // Salire richiede più energia (contro gravità)
   if (targetDepth > currentDepth) {
-    // Salire in aria
     const flyAbility = body.aerialAdaptation
-    return baseCost * (1.5 - flyAbility) // Più adattato = meno costo
+    return deltaDepth * baseCostPerUnit * (1.5 - flyAbility * 0.8) // Adattati = meno costo
   } else {
-    // Scendere sottoterra
+    // Scendere è più facile ma richiede comunque energia
     const digAbility = body.appendages.some(a => a.type === 'root') ? 0.5 : 0
-    return baseCost * (1.2 - digAbility)
+    return deltaDepth * baseCostPerUnit * (0.8 - digAbility * 0.3)
   }
 }
 
 /**
+ * Calcola velocità verticale desiderata basata su rete neurale e appendici.
+ * Ritorna impulso verticale continuo [-1, 1] che la rete neurale può modulare.
+ */
+export function calculateVerticalImpulse(
+  body: Body,
+  neuralThrustZ: number, // Output rete neurale [-1, 1]
+  currentDepth: number
+): number {
+  const range = getAccessibleDepthRange(body)
+
+  // Forza impulso entro i limiti accessibili
+  const desiredMove = neuralThrustZ * 0.3 // Max 0.3 depth per tick
+  const potentialNewDepth = currentDepth + desiredMove
+
+  // Clamp al range accessibile
+  if (potentialNewDepth < range.min) {
+    return range.min - currentDepth
+  }
+  if (potentialNewDepth > range.max) {
+    return range.max - currentDepth
+  }
+
+  // Efficienza basata su appendici
+  let efficiency = 0.5 // Base senza appendici
+
+  const appendageTypes = body.appendages.map(a => a.type)
+
+  // Volo verso l'alto
+  if (desiredMove > 0) {
+    if (appendageTypes.some(t => ['wing', 'membrane', 'jet'].includes(t))) {
+      efficiency = 1.0 + body.aerialAdaptation * 0.5
+    }
+  }
+  // Scavo verso il basso
+  else if (desiredMove < 0) {
+    if (appendageTypes.some(t => ['root', 'pseudopod', 'biolume'].includes(t))) {
+      efficiency = 1.0
+    } else if (appendageTypes.some(t => ['fin', 'cilia'].includes(t))) {
+      efficiency = 0.8 // Nuotatori scendono bene
+    }
+  }
+
+  return desiredMove * efficiency
+}
+
+/**
  * Determina se l'Anima dovrebbe tentare di cambiare profondità.
- * Basato su curiosità, risorse disponibili, e capacità.
+ * ORA RITORNA VALORI CONTINUI per movimento fluido!
  */
 export function shouldChangeDepth(
   body: Body,
   currentDepth: number,
   curiosity: number,
   hasResourcesAtCurrentDepth: boolean
-): { shouldChange: boolean; targetDepth: number } {
+): { shouldChange: boolean; targetDepth: number; verticalVelocity: number } {
+  const range = getAccessibleDepthRange(body)
+
   // Se non ci sono risorse al livello attuale, più probabile esplorare
   const explorationChance = hasResourcesAtCurrentDepth
-    ? curiosity * 0.1 // 10% della curiosità se ci sono risorse
-    : curiosity * 0.3 // 30% della curiosità se non ci sono risorse
+    ? curiosity * 0.15
+    : curiosity * 0.4
 
   if (Math.random() > explorationChance) {
-    return { shouldChange: false, targetDepth: currentDepth }
+    return { shouldChange: false, targetDepth: currentDepth, verticalVelocity: 0 }
   }
 
-  // Determina quale direzione esplorare
-  const possibleDepths: number[] = []
+  // Movimento verticale CONTINUO basato su tendenze
+  let verticalBias = 0
 
-  if (canAccessDepth(body, 1) && currentDepth !== 1) {
-    possibleDepths.push(1)
-  }
-  if (canAccessDepth(body, -1) && currentDepth !== -1) {
-    possibleDepths.push(-1)
-  }
-  if (currentDepth !== 0) {
-    possibleDepths.push(0) // Sempre può tornare in superficie
+  // Creature volanti tendono a salire
+  if (body.aerialAdaptation > 0.5) {
+    verticalBias += 0.3
   }
 
-  if (possibleDepths.length === 0) {
-    return { shouldChange: false, targetDepth: currentDepth }
+  // Creature scavatrici tendono a scendere
+  const hasDigging = body.appendages.some(a =>
+    ['root', 'biolume', 'voidtouch'].includes(a.type)
+  )
+  if (hasDigging) {
+    verticalBias -= 0.2
   }
 
-  // Scegli casualmente tra le opzioni
-  const targetDepth = possibleDepths[Math.floor(Math.random() * possibleDepths.length)]
+  // Aggiungi casualità
+  const randomFactor = (Math.random() - 0.5) * curiosity
 
-  return { shouldChange: true, targetDepth }
+  // Calcola spostamento verticale continuo
+  const verticalMove = (verticalBias + randomFactor) * 0.5
+
+  // Target depth continuo
+  let targetDepth = currentDepth + verticalMove
+
+  // Clamp al range accessibile
+  targetDepth = clamp(targetDepth, range.min, range.max)
+
+  // Velocità verticale per raggiungere il target gradualmente
+  const verticalVelocity = (targetDepth - currentDepth) * 0.2
+
+  return {
+    shouldChange: Math.abs(verticalVelocity) > 0.01,
+    targetDepth,
+    verticalVelocity,
+  }
 }
 
 /**

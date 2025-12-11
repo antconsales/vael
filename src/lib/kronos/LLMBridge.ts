@@ -1,59 +1,59 @@
 /**
  * VAEL - LLM Bridge
  *
- * Interfaccia preparatoria per futura integrazione con LLM.
- * Definisce il contratto per comunicare con un modello linguistico
- * che possa generare narrazioni più sofisticate.
+ * Preparatory interface for future LLM integration.
+ * Defines the contract for communicating with a language model
+ * that can generate more sophisticated narratives.
  *
- * PRINCIPIO FONDAMENTALE:
- * - L'LLM può solo LEGGERE dati dal mondo
- * - L'LLM può solo GENERARE testo narrativo
- * - L'LLM NON PUÒ MAI modificare lo stato del mondo
+ * FUNDAMENTAL PRINCIPLE:
+ * - The LLM can only READ data from the world
+ * - The LLM can only GENERATE narrative text
+ * - The LLM can NEVER modify the world state
  *
- * NOTA: Questo file NON implementa chiamate reali a LLM.
- * Definisce solo interfacce e tipi per futura integrazione.
+ * NOTE: This file does NOT implement real LLM calls.
+ * It only defines interfaces and types for future integration.
  */
 
 import { Anima, World, WorldEvent } from '../types'
 import { EmergentRole } from '../engine/Roles'
 
 // ============================================================================
-// TYPES - Input per LLM
+// TYPES - Input for LLM
 // ============================================================================
 
 /**
- * Snapshot compatto del mondo per l'LLM.
- * Contiene solo le informazioni necessarie per generare narrativa.
+ * Compact world snapshot for the LLM.
+ * Contains only the information needed to generate narrative.
  */
 export interface LLMWorldContext {
-  // Tempo
+  // Time
   tick: number
   era: number
   eraName: string
   season: string
   cycle: string  // Time of day cycle (dawn, noon, dusk, night)
 
-  // Statistiche globali
+  // Global statistics
   population: number
   maxGeneration: number
   averageEnergy: number
   averageAge: number
 
-  // Top Animae (protagonisti)
+  // Top Animae (protagonists)
   protagonists: LLMAnimaProfile[]
 
-  // Eventi recenti
+  // Recent events
   recentEvents: LLMEventSummary[]
 
-  // Temi/mood corrente
+  // Current themes/mood
   currentMood: WorldMood
 
-  // Storia recente
+  // Recent history
   recentHistory: string[]
 }
 
 /**
- * Profilo compatto di un'Anima per l'LLM.
+ * Compact Anima profile for the LLM.
  */
 export interface LLMAnimaProfile {
   id: string
@@ -63,8 +63,8 @@ export interface LLMAnimaProfile {
   energy: number
   role: EmergentRole
   personality: {
-    dominant: string      // Tratto dominante
-    secondary: string     // Tratto secondario
+    dominant: string      // Dominant trait
+    secondary: string     // Secondary trait
   }
   state: string
   emotion: string
@@ -72,55 +72,55 @@ export interface LLMAnimaProfile {
   memoryCount: number
   zone: string
   isLegend: boolean
-  recentActivity: string  // Breve descrizione attività recente
+  recentActivity: string  // Brief description of recent activity
 }
 
 /**
- * Riassunto evento per LLM.
+ * Event summary for LLM.
  */
 export interface LLMEventSummary {
   type: string
   tick: number
   importance: number
   description: string
-  actors: string[]        // Nomi delle Animae coinvolte
+  actors: string[]        // Names of the Animae involved
 }
 
 /**
- * Mood/atmosfera del mondo.
+ * World mood/atmosphere.
  */
 export interface WorldMood {
-  tension: number         // 0-1, quanto è teso il mondo
-  activity: number        // 0-1, quanto è attivo
-  harmony: number         // 0-1, quanto è armonioso
-  mystery: number         // 0-1, quanto è misterioso
+  tension: number         // 0-1, how tense the world is
+  activity: number        // 0-1, how active it is
+  harmony: number         // 0-1, how harmonious it is
+  mystery: number         // 0-1, how mysterious it is
   dominant: 'peaceful' | 'tense' | 'thriving' | 'declining' | 'transforming'
 }
 
 // ============================================================================
-// TYPES - Output da LLM
+// TYPES - Output from LLM
 // ============================================================================
 
 /**
- * Richiesta di generazione narrativa.
+ * Narrative generation request.
  */
 export interface LLMNarrativeRequest {
   type: NarrativeRequestType
   context: LLMWorldContext
-  focus?: LLMAnimaProfile     // Anima su cui concentrarsi (opzionale)
-  event?: LLMEventSummary     // Evento da narrare (opzionale)
+  focus?: LLMAnimaProfile     // Anima to focus on (optional)
+  event?: LLMEventSummary     // Event to narrate (optional)
   style?: NarrativeStyle
-  maxLength?: number          // Caratteri massimi
+  maxLength?: number          // Maximum characters
   language?: 'it' | 'en'
 }
 
 export type NarrativeRequestType =
-  | 'world_observation'       // Osservazione generale del mondo
-  | 'event_narration'         // Narrazione di un evento specifico
-  | 'character_spotlight'     // Focus su un'Anima
-  | 'era_summary'             // Riassunto di un'era
-  | 'relationship_story'      // Storia di una relazione
-  | 'poetic_interlude'        // Intermezzo poetico
+  | 'world_observation'       // General world observation
+  | 'event_narration'         // Narration of a specific event
+  | 'character_spotlight'     // Focus on an Anima
+  | 'era_summary'             // Summary of an era
+  | 'relationship_story'      // Story of a relationship
+  | 'poetic_interlude'        // Poetic interlude
 
 export interface NarrativeStyle {
   tone: 'poetic' | 'scientific' | 'mystical' | 'journalistic' | 'intimate'
@@ -129,7 +129,7 @@ export interface NarrativeStyle {
 }
 
 /**
- * Risposta dall'LLM.
+ * Response from LLM.
  */
 export interface LLMNarrativeResponse {
   success: boolean
@@ -147,32 +147,32 @@ export interface LLMNarrativeResponse {
 // ============================================================================
 
 /**
- * Interfaccia per il bridge LLM.
- * Qualsiasi implementazione deve rispettare questo contratto.
+ * Interface for the LLM bridge.
+ * Any implementation must respect this contract.
  */
 export interface ILLMBridge {
   /**
-   * Nome del provider LLM.
+   * Name of the LLM provider.
    */
   readonly provider: string
 
   /**
-   * Verifica se il bridge è configurato e pronto.
+   * Check if the bridge is configured and ready.
    */
   isReady(): boolean
 
   /**
-   * Genera narrativa basata sulla richiesta.
+   * Generate narrative based on the request.
    */
   generateNarrative(request: LLMNarrativeRequest): Promise<LLMNarrativeResponse>
 
   /**
-   * Genera un titolo/nome per un'era.
+   * Generate a title/name for an era.
    */
   generateEraName(context: LLMWorldContext): Promise<string>
 
   /**
-   * Genera un titolo per una leggenda.
+   * Generate a title for a legend.
    */
   generateLegendTitle(profile: LLMAnimaProfile): Promise<string>
 }
@@ -182,7 +182,7 @@ export interface ILLMBridge {
 // ============================================================================
 
 /**
- * Costruisce il contesto LLM dal mondo.
+ * Builds the LLM context from the world.
  */
 export function buildLLMContext(
   world: World,
@@ -216,32 +216,32 @@ export function buildLLMContext(
 
     currentMood: calculateWorldMood(world, recentEvents),
 
-    recentHistory: [],  // Da popolare con narrativa passata
+    recentHistory: [],  // To be populated with past narrative
   }
 }
 
 /**
- * Costruisce un profilo Anima per LLM.
+ * Builds an Anima profile for LLM.
  */
 export function buildAnimaProfile(
   anima: Anima,
   role: EmergentRole
 ): LLMAnimaProfile {
-  // Trova tratto dominante
+  // Find dominant trait
   const traits = Object.entries(anima.personality)
     .sort((a, b) => (b[1] as number) - (a[1] as number))
 
   const dominant = traits[0][0]
   const secondary = traits[1][0]
 
-  // Determina zona
+  // Determine zone
   const zone = getZoneName(anima.position)
 
-  // Attività recente
+  // Recent activity
   const recentMemory = anima.memories[anima.memories.length - 1]
   const recentActivity = recentMemory
     ? describeMemory(recentMemory)
-    : 'nessuna attività recente'
+    : 'no recent activity'
 
   return {
     id: anima.id,
@@ -265,7 +265,7 @@ export function buildAnimaProfile(
 }
 
 /**
- * Calcola il mood del mondo.
+ * Calculates the world mood.
  */
 function calculateWorldMood(
   world: World,
@@ -273,17 +273,17 @@ function calculateWorldMood(
 ): WorldMood {
   const { stats } = world
 
-  // Tension: alta se popolazione bassa o molte trascendenze
+  // Tension: high if population is low or many transcendences
   const deathEvents = recentEvents.filter(e => e.type === 'transcendence').length
   const tension = Math.min(1,
     (deathEvents / 10) +
     (stats.population < 10 ? 0.5 : 0)
   )
 
-  // Activity: basata su eventi e movimento
+  // Activity: based on events and movement
   const activity = Math.min(1, recentEvents.length / 20)
 
-  // Harmony: basata su bond e energia media
+  // Harmony: based on bonds and average energy
   const bondEvents = recentEvents.filter(e => e.type === 'bond_formed').length
   const harmony = Math.min(1,
     (stats.averageEnergy / 100) * 0.5 +
@@ -325,22 +325,22 @@ function getZoneName(position: { x: number; y: number }): string {
 
 function describeMemory(memory: { type: string; data: Record<string, unknown> }): string {
   switch (memory.type) {
-    case 'birth': return 'è nato'
-    case 'bond_formed': return `ha formato un legame con ${memory.data.targetName || 'qualcuno'}`
-    case 'creation': return 'ha creato qualcosa'
-    case 'exploration': return 'ha esplorato'
-    case 'interaction': return 'ha interagito'
+    case 'birth': return 'was born'
+    case 'bond_formed': return `formed a bond with ${memory.data.targetName || 'someone'}`
+    case 'creation': return 'created something'
+    case 'exploration': return 'explored'
+    case 'interaction': return 'interacted'
     default: return memory.type
   }
 }
 
 // ============================================================================
-// STUB IMPLEMENTATION (per test senza LLM reale)
+// STUB IMPLEMENTATION (for testing without real LLM)
 // ============================================================================
 
 /**
- * Implementazione stub che non usa un LLM reale.
- * Genera testo semplice basato su template.
+ * Stub implementation that doesn't use a real LLM.
+ * Generates simple text based on templates.
  */
 export class StubLLMBridge implements ILLMBridge {
   readonly provider = 'stub'
@@ -361,15 +361,15 @@ export class StubLLMBridge implements ILLMBridge {
       case 'event_narration':
         text = event
           ? this.generateEventNarration(event, language)
-          : 'Nessun evento da narrare.'
+          : 'No event to narrate.'
         break
       case 'character_spotlight':
         text = focus
           ? this.generateCharacterSpotlight(focus, language)
-          : 'Nessun protagonista selezionato.'
+          : 'No protagonist selected.'
         break
       default:
-        text = 'Narrativa non disponibile.'
+        text = 'Narrative not available.'
     }
 
     return {
@@ -461,8 +461,8 @@ export class StubLLMBridge implements ILLMBridge {
 // ============================================================================
 
 /**
- * Implementazione per Ollama (LLM locale).
- * Usa modelli come llama3, mistral, etc.
+ * Implementation for Ollama (local LLM).
+ * Uses models like llama3, mistral, etc.
  */
 export class OllamaLLMBridge implements ILLMBridge {
   readonly provider = 'ollama'
@@ -475,7 +475,7 @@ export class OllamaLLMBridge implements ILLMBridge {
   }
 
   isReady(): boolean {
-    // In produzione, verificare che Ollama sia in esecuzione
+    // In production, verify that Ollama is running
     return true
   }
 
@@ -514,7 +514,7 @@ export class OllamaLLMBridge implements ILLMBridge {
       }
     } catch (error) {
       console.error('[OllamaLLMBridge] Error:', error)
-      // Fallback a stub
+      // Fallback to stub
       const stub = new StubLLMBridge()
       return stub.generateNarrative(request)
     }
@@ -613,7 +613,7 @@ CONTESTO MONDO:
 // ============================================================================
 
 /**
- * Implementazione per Claude API.
+ * Implementation for Claude API.
  */
 export class AnthropicLLMBridge implements ILLMBridge {
   readonly provider = 'anthropic'
@@ -681,7 +681,7 @@ export class AnthropicLLMBridge implements ILLMBridge {
   }
 
   private buildPrompt(request: LLMNarrativeRequest): string {
-    // Simile a Ollama
+    // Similar to Ollama
     const ollama = new OllamaLLMBridge()
     return (ollama as unknown as { buildPrompt: (r: LLMNarrativeRequest) => string }).buildPrompt(request)
   }
@@ -701,7 +701,7 @@ export interface LLMBridgeConfig {
 }
 
 /**
- * Crea un bridge LLM basato sulla configurazione.
+ * Creates an LLM bridge based on configuration.
  */
 export function createLLMBridge(config?: LLMBridgeConfig): ILLMBridge {
   if (!config) {
@@ -717,7 +717,7 @@ export function createLLMBridge(config?: LLMBridgeConfig): ILLMBridge {
 
     case 'anthropic':
       if (!config.apiKey) {
-        console.warn('[LLMBridge] Anthropic richiede apiKey, usando stub')
+        console.warn('[LLMBridge] Anthropic requires apiKey, using stub')
         return new StubLLMBridge()
       }
       return new AnthropicLLMBridge({
@@ -732,7 +732,7 @@ export function createLLMBridge(config?: LLMBridgeConfig): ILLMBridge {
 }
 
 /**
- * Crea un bridge LLM dalle variabili d'ambiente.
+ * Creates an LLM bridge from environment variables.
  */
 export function createLLMBridgeFromEnv(): ILLMBridge {
   const provider = (process.env.VAEL_LLM_PROVIDER || 'stub') as LLMProvider

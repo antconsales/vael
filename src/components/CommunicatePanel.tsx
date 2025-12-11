@@ -3,8 +3,8 @@
 /**
  * VAEL - Communicate Panel
  *
- * Permette all'utente di comunicare direttamente con un'Anima
- * usando glifi dal linguaggio emergente del mondo.
+ * Allows the user to communicate directly with an Anima
+ * using glyphs from the world's emergent language.
  */
 
 import { useState, useEffect, useCallback } from 'react'
@@ -47,53 +47,53 @@ interface CommunicatePanelProps {
 
 const GLYPH_CATEGORIES = {
   greeting: {
-    label: 'Saluti',
+    label: 'Greetings',
     emoji: '👋',
     glyphs: [
-      { meaning: 'greeting', label: 'Saluto' },
-      { meaning: 'farewell', label: 'Addio' },
-      { meaning: 'thanks', label: 'Grazie' },
+      { meaning: 'greeting', label: 'Hello' },
+      { meaning: 'farewell', label: 'Farewell' },
+      { meaning: 'thanks', label: 'Thanks' },
     ],
   },
   emotion: {
-    label: 'Emozioni',
+    label: 'Emotions',
     emoji: '💖',
     glyphs: [
-      { meaning: 'happy', label: 'Felice' },
-      { meaning: 'curious', label: 'Curioso' },
-      { meaning: 'peaceful', label: 'Pacifico' },
-      { meaning: 'lonely', label: 'Solo' },
+      { meaning: 'happy', label: 'Happy' },
+      { meaning: 'curious', label: 'Curious' },
+      { meaning: 'peaceful', label: 'Peaceful' },
+      { meaning: 'lonely', label: 'Lonely' },
     ],
   },
   question: {
-    label: 'Domande',
+    label: 'Questions',
     emoji: '❓',
     glyphs: [
-      { meaning: 'where', label: 'Dove?' },
-      { meaning: 'what', label: 'Cosa?' },
-      { meaning: 'who', label: 'Chi?' },
-      { meaning: 'why', label: 'Perché?' },
+      { meaning: 'where', label: 'Where?' },
+      { meaning: 'what', label: 'What?' },
+      { meaning: 'who', label: 'Who?' },
+      { meaning: 'why', label: 'Why?' },
     ],
   },
   concept: {
-    label: 'Concetti',
+    label: 'Concepts',
     emoji: '💭',
     glyphs: [
-      { meaning: 'food', label: 'Cibo' },
-      { meaning: 'danger', label: 'Pericolo' },
-      { meaning: 'safe', label: 'Sicuro' },
-      { meaning: 'friend', label: 'Amico' },
-      { meaning: 'dream', label: 'Sogno' },
+      { meaning: 'food', label: 'Food' },
+      { meaning: 'danger', label: 'Danger' },
+      { meaning: 'safe', label: 'Safe' },
+      { meaning: 'friend', label: 'Friend' },
+      { meaning: 'dream', label: 'Dream' },
     ],
   },
   existential: {
-    label: 'Esistenziale',
+    label: 'Existential',
     emoji: '✨',
     glyphs: [
-      { meaning: 'existence', label: 'Esistenza' },
-      { meaning: 'time', label: 'Tempo' },
-      { meaning: 'connection', label: 'Connessione' },
-      { meaning: 'transcendence', label: 'Trascendenza' },
+      { meaning: 'existence', label: 'Existence' },
+      { meaning: 'time', label: 'Time' },
+      { meaning: 'connection', label: 'Connection' },
+      { meaning: 'transcendence', label: 'Transcendence' },
     ],
   },
 }
@@ -112,14 +112,14 @@ export default function CommunicatePanel({
   const [lastResponse, setLastResponse] = useState<AnimaResponseData | null>(null)
   const [activeCategory, setActiveCategory] = useState<string>('greeting')
 
-  // Reset conversazione quando cambia l'Anima
+  // Reset conversation when Anima changes
   useEffect(() => {
     setConversation([])
     setSelectedGlyphs([])
     setLastResponse(null)
   }, [animaId])
 
-  // Carica lo storico conversazioni
+  // Load conversation history
   useEffect(() => {
     if (!animaId) return
 
@@ -145,7 +145,7 @@ export default function CommunicatePanel({
         return prev.filter((g) => g !== meaning)
       }
       if (prev.length >= 5) {
-        // Max 5 glifi per messaggio
+        // Max 5 glyphs per message
         return prev
       }
       return [...prev, meaning]
@@ -172,7 +172,7 @@ export default function CommunicatePanel({
       if (data.success) {
         setLastResponse(data.data.response)
 
-        // Aggiungi alla conversazione locale
+        // Add to local conversation
         const userEntry: ConversationEntry = {
           id: `user_${Date.now()}`,
           type: 'user',
@@ -211,10 +211,10 @@ export default function CommunicatePanel({
       <div className="flex h-full flex-col items-center justify-center text-center p-4">
         <div className="text-4xl mb-3">💬</div>
         <div className="text-white/70 text-sm">
-          Seleziona un&apos;Anima per comunicare con lei
+          Select an Anima to communicate with
         </div>
         <div className="text-white/40 text-xs mt-2">
-          Clicca su un&apos;Anima nel mondo per iniziare
+          Click on an Anima in the world to begin
         </div>
       </div>
     )
@@ -226,9 +226,9 @@ export default function CommunicatePanel({
 
   return (
     <div className="flex h-full flex-col">
-      {/* Header con Anima */}
+      {/* Header with Anima */}
       <div className="rounded-lg bg-gradient-to-r from-purple-500/20 to-blue-500/20 p-3 mb-3">
-        <div className="text-xs text-white/50 mb-1">Comunicando con</div>
+        <div className="text-xs text-white/50 mb-1">Communicating with</div>
         <div className="font-medium text-white flex items-center gap-2">
           <span className="text-lg">💬</span>
           {animaName}
@@ -239,7 +239,7 @@ export default function CommunicatePanel({
       <div className="flex-1 overflow-y-auto space-y-2 mb-3 min-h-[100px] max-h-[200px]">
         {conversation.length === 0 ? (
           <div className="text-center text-white/30 text-xs py-4">
-            Nessun messaggio ancora. Inizia la conversazione!
+            No messages yet. Start the conversation!
           </div>
         ) : (
           conversation.slice(-10).map((entry) => (
@@ -254,7 +254,7 @@ export default function CommunicatePanel({
               <div className="flex items-center gap-1 mb-1">
                 <span>{entry.type === 'user' ? '👤' : '✨'}</span>
                 <span className="font-medium">
-                  {entry.type === 'user' ? 'Tu' : animaName}
+                  {entry.type === 'user' ? 'You' : animaName}
                 </span>
                 {entry.emotion && (
                   <span className="text-white/40">({entry.emotion})</span>
@@ -284,11 +284,11 @@ export default function CommunicatePanel({
       {lastResponse && (
         <div className="rounded-lg bg-white/5 p-2 mb-3 text-xs">
           <div className="flex items-center justify-between">
-            <span className="text-white/50">Reazione:</span>
+            <span className="text-white/50">Reaction:</span>
             <span className="text-amber-300">{lastResponse.reaction}</span>
           </div>
           <div className="flex items-center justify-between mt-1">
-            <span className="text-white/50">Legame:</span>
+            <span className="text-white/50">Bond:</span>
             <span
               className={
                 lastResponse.bondChange > 0
@@ -347,7 +347,7 @@ export default function CommunicatePanel({
       {/* Selected Glyphs Preview */}
       {selectedGlyphs.length > 0 && (
         <div className="rounded-lg bg-white/5 p-2 mb-3">
-          <div className="text-xs text-white/50 mb-1">Messaggio:</div>
+          <div className="text-xs text-white/50 mb-1">Message:</div>
           <div className="flex flex-wrap gap-1">
             {selectedGlyphs.map((g, i) => (
               <span
@@ -370,19 +370,19 @@ export default function CommunicatePanel({
         {isLoading ? (
           <span className="flex items-center justify-center gap-2">
             <span className="animate-spin">✨</span>
-            Comunicando...
+            Communicating...
           </span>
         ) : (
           <span className="flex items-center justify-center gap-2">
             <span>💬</span>
-            Invia Messaggio
+            Send Message
           </span>
         )}
       </button>
 
       {/* Help */}
       <div className="mt-2 text-center text-xs text-white/30">
-        Seleziona fino a 5 glifi per comunicare
+        Select up to 5 glyphs to communicate
       </div>
     </div>
   )

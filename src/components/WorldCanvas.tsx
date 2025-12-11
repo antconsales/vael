@@ -48,6 +48,20 @@ import {
   VisualSignature,
 } from '@/lib/visual/VisualSignature'
 
+// Pseudo-3D System
+import {
+  calculatePerspectiveScale,
+  calculateFogFactor,
+  DEFAULT_PSEUDO3D_CONFIG,
+} from '@/lib/visual/Pseudo3D'
+
+// Smart Camera AI
+import {
+  SmartCameraAI,
+  createSmartCameraAI,
+  calculateAnimaInterest,
+} from '@/lib/kronos/SmartCameraAI'
+
 // ============================================================================
 // CONSTANTS
 // ============================================================================
@@ -80,6 +94,13 @@ interface InterpolatedAnima extends AnimaSnapshot {
   displayY: number
   targetX: number
   targetY: number
+  // Fluid physics state
+  wigglePhase: number          // Fase ondulazione organica
+  pulsePhase: number           // Fase pulsazione
+  rotation: number             // Rotazione (direzione movimento)
+  movementStyle: 'swim' | 'fly' | 'walk' | 'float' | 'root'
+  velocityX: number            // Velocità per calcolo wiggle
+  velocityY: number
 }
 
 // Emergent zone (cluster rilevato)
@@ -101,6 +122,81 @@ const CYCLE_BRIGHTNESS = {
 }
 
 // ============================================================================
+// FLUID PHYSICS HELPERS
+// ============================================================================
+
+/** Determina stile di movimento basato sulle appendici */
+function determineMovementStyle(body?: AnimaBody): InterpolatedAnima['movementStyle'] {
+  if (!body?.appendages) return 'float'
+  const types = body.appendages.map(a => a.type)
+
+  // Radici = immobile
+  if (types.includes('root')) {
+    const rootApp = body.appendages.find(a => a.type === 'root')
+    if (rootApp && rootApp.development > 0.5) return 'root'
+  }
+  // Ali = volo
+  if (types.some(t => ['wing', 'membrane', 'jet'].includes(t))) return 'fly'
+  // Pinne/cilia = nuoto
+  if (types.some(t => ['fin', 'cilia', 'paddle', 'tentacle'].includes(t))) return 'swim'
+  // Zampe = cammino
+  if (types.some(t => ['leg', 'pseudopod'].includes(t))) return 'walk'
+
+  return 'float'
+}
+
+/** Calcola wiggle organico basato su stile di movimento e velocità */
+function calculateOrganicWiggle(
+  style: InterpolatedAnima['movementStyle'],
+  phase: number,
+  speed: number,
+  tick: number
+): { x: number; y: number } {
+  const speedFactor = Math.min(1, speed * 3) // Più veloce = più wiggle
+  const WIGGLE_AMP = 0.4
+  const t = phase + tick * 0.08
+
+  switch (style) {
+    case 'swim':
+      // Movimento pesce: ondulazione sinusoidale laterale
+      return {
+        x: Math.sin(t * 2.5) * WIGGLE_AMP * speedFactor,
+        y: Math.sin(t * 1.2) * WIGGLE_AMP * 0.4 * speedFactor,
+      }
+    case 'fly':
+      // Movimento insetto: irregolare e rapido
+      return {
+        x: Math.sin(t * 4) * WIGGLE_AMP * 0.6 * speedFactor,
+        y: Math.sin(t * 2.8) * WIGGLE_AMP * 0.9 * speedFactor,
+      }
+    case 'walk':
+      // Movimento camminata: bobbing verticale
+      return {
+        x: Math.sin(t * 3) * WIGGLE_AMP * 0.15 * speedFactor,
+        y: Math.abs(Math.sin(t * 5)) * WIGGLE_AMP * 0.5 * speedFactor,
+      }
+    case 'float':
+      // Movimento fluttuante: lento e fluido
+      return {
+        x: Math.sin(t * 0.7) * WIGGLE_AMP * 0.4,
+        y: Math.cos(t * 0.5) * WIGGLE_AMP * 0.4,
+      }
+    case 'root':
+      // Movimento pianta: leggera oscillazione
+      return {
+        x: Math.sin(t * 0.3) * WIGGLE_AMP * 0.15,
+        y: 0,
+      }
+  }
+}
+
+/** Calcola pulsazione organica */
+function calculateOrganicPulse(phase: number, tick: number): number {
+  const t = phase + tick * 0.03
+  return 1 + Math.sin(t) * 0.12 // Scala tra 0.88 e 1.12
+}
+
+// ============================================================================
 // COMPONENT
 // ============================================================================
 
@@ -115,6 +211,12 @@ interface WorldCanvasProps {
   onAnimaClick: (anima: AnimaSnapshot) => void
   /** Visibilità dei layer - se undefined, mostra tutto */
   layerVisibility?: LayerVisibility
+  /** Abilita camera AI automatica che segue eventi interessanti */
+  smartCameraEnabled?: boolean
+  /** Abilita effetti pseudo-3D (ombre, depth, fog) */
+  pseudo3DEnabled?: boolean
+  /** Tick corrente per SmartCamera */
+  currentTick?: number
 }
 
 // Default bounds per compatibilità
@@ -144,6 +246,9 @@ export default function WorldCanvas({
   selectedAnimaId,
   onAnimaClick,
   layerVisibility = DEFAULT_LAYER_VISIBILITY,
+  smartCameraEnabled = false,
+  pseudo3DEnabled = true,
+  currentTick = 0,
 }: WorldCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const animationRef = useRef<number | null>(null)
@@ -155,6 +260,16 @@ export default function WorldCanvas({
   const environmentRef = useRef<EnvironmentState>(createEnvironmentState(WORLD_WIDTH, WORLD_HEIGHT))
   const cosmicManagerRef = useRef<CosmicEventManager>(createCosmicEventManager())
   const visualSignaturesRef = useRef<Map<string, VisualSignature>>(new Map())
+
+  // Smart Camera AI ref
+  const smartCameraRef = useRef<SmartCameraAI | null>(null)
+
+  // Initialize Smart Camera
+  useEffect(() => {
+    if (smartCameraEnabled && !smartCameraRef.current) {
+      smartCameraRef.current = createSmartCameraAI(WORLD_WIDTH, WORLD_HEIGHT)
+    }
+  }, [smartCameraEnabled])
 
   // Camera state for infinite world navigation
   const [zoom, setZoom] = useState(1)
@@ -221,14 +336,23 @@ export default function WorldCanvas({
         existing.morphology = anima.morphology
         existing.body = anima.body
         existing.depth = anima.depth
+        // Aggiorna stile movimento quando il corpo evolve
+        existing.movementStyle = determineMovementStyle(anima.body)
       } else {
-        // Nuova Anima: inizia dalla posizione reale
+        // Nuova Anima: inizia dalla posizione reale con stato fluido
         currentMap.set(anima.id, {
           ...anima,
           displayX: anima.position.x,
           displayY: anima.position.y,
           targetX: anima.position.x,
           targetY: anima.position.y,
+          // Fluid physics state - inizializzato casualmente per variazione
+          wigglePhase: Math.random() * Math.PI * 2,
+          pulsePhase: Math.random() * Math.PI * 2,
+          rotation: Math.random() * Math.PI * 2,
+          movementStyle: determineMovementStyle(anima.body),
+          velocityX: 0,
+          velocityY: 0,
         })
       }
     }
@@ -238,6 +362,140 @@ export default function WorldCanvas({
   useEffect(() => {
     cameraRef.current = { zoom, panX, panY }
   }, [zoom, panX, panY])
+
+  // Smart Camera AI - CINEMATOGRAFICA DINAMICA
+  useEffect(() => {
+    if (!smartCameraEnabled) return
+
+    const animaeArray = Array.from(interpolatedAnimaeRef.current.values())
+    const population = animaeArray.length
+
+    // Nessuna anima? Zoom out panoramico
+    if (population === 0) {
+      setZoom(current => current + (0.6 - current) * 0.02)
+      setPanX(current => current * 0.98)
+      setPanY(current => current * 0.98)
+      return
+    }
+
+    // Calcola score per ogni anima
+    const scoredAnimae = animaeArray.map(anima => {
+      let score = 0
+
+      // State-based interest (eventi drammatici)
+      const stateScores: Record<string, number> = {
+        creating: 60, bonding: 55, dreaming: 40, fighting: 80,
+        dying: 90, teaching: 65, nurturing: 50, learning: 35,
+        transcending: 100, socializing: 30, exploring: 15, resting: 5,
+      }
+      score += stateScores[anima.state] || 10
+
+      // Low energy = dramma
+      if (anima.energy < 15) score += 50
+      else if (anima.energy < 30) score += 20
+
+      // Alta generazione = importante
+      if (anima.generation && anima.generation >= 7) score += 35
+      else if (anima.generation && anima.generation >= 4) score += 15
+
+      // Selezione manuale ha priorità
+      if (selectedAnimaId === anima.id) score += 60
+
+      // Movimento = interessante
+      const speed = Math.sqrt(anima.velocityX ** 2 + anima.velocityY ** 2)
+      score += speed * 10
+
+      return { anima, score }
+    })
+
+    // Ordina per score
+    scoredAnimae.sort((a, b) => b.score - a.score)
+
+    // Decidi tipo di shot basato su popolazione e eventi
+    const topScore = scoredAnimae[0]?.score || 0
+    const avgScore = scoredAnimae.reduce((s, a) => s + a.score, 0) / population
+
+    let targetZoom: number
+    let targetPanX: number
+    let targetPanY: number
+
+    const canvas = canvasRef.current
+    if (!canvas) return
+
+    // Calcola centro di massa delle Animae
+    const centerX = animaeArray.reduce((s, a) => s + a.displayX, 0) / population
+    const centerY = animaeArray.reduce((s, a) => s + a.displayY, 0) / population
+
+    // Calcola spread (quanto sono sparse)
+    const spread = Math.sqrt(
+      animaeArray.reduce((s, a) => {
+        const dx = a.displayX - centerX
+        const dy = a.displayY - centerY
+        return s + dx * dx + dy * dy
+      }, 0) / population
+    )
+
+    // Calcola profondità media (per camera 3D)
+    const avgDepth = animaeArray.reduce((s, a) => s + (a.depth || 0), 0) / population
+    const depthSpread = Math.sqrt(
+      animaeArray.reduce((s, a) => {
+        const dd = (a.depth || 0) - avgDepth
+        return s + dd * dd
+      }, 0) / population
+    )
+
+    // SHOT SELECTION DINAMICO CON CONSIDERAZIONE 3D
+    if (topScore > 70) {
+      // EVENTO DRAMMATICO: Close-up sul soggetto
+      const subject = scoredAnimae[0].anima
+      const subjectDepth = subject.depth || 0
+      targetPanX = -(subject.displayX / WORLD_WIDTH - 0.5) * canvas.width * 0.5
+      targetPanY = -(subject.displayY / WORLD_HEIGHT - 0.5) * canvas.height * 0.5
+      // Zoom dipende anche dalla profondità (più alto = zoom out, più basso = zoom in)
+      const depthZoomMod = 1 - subjectDepth * 0.1 // Soggetti in aria: zoom out leggermente
+      targetZoom = (2.5 + (topScore - 70) * 0.02) * depthZoomMod
+    } else if (topScore > 40) {
+      // EVENTO INTERESSANTE: Medium shot
+      const subject = scoredAnimae[0].anima
+      const subjectDepth = subject.depth || 0
+      targetPanX = -(subject.displayX / WORLD_WIDTH - 0.5) * canvas.width * 0.3
+      targetPanY = -(subject.displayY / WORLD_HEIGHT - 0.5) * canvas.height * 0.3
+      const depthZoomMod = 1 - subjectDepth * 0.08
+      targetZoom = (1.5 + (topScore - 40) * 0.015) * depthZoomMod
+    } else if (population > 30 && spread < 15) {
+      // GRUPPO DENSO: Zoom su cluster
+      targetPanX = -(centerX / WORLD_WIDTH - 0.5) * canvas.width * 0.3
+      targetPanY = -(centerY / WORLD_HEIGHT - 0.5) * canvas.height * 0.3
+      // Se il gruppo è sparso in profondità, zoom out
+      const depthSpreadZoom = Math.max(0.8, 1 - depthSpread * 0.15)
+      targetZoom = 1.8 * depthSpreadZoom
+    } else if (population > 20) {
+      // MOLTE ANIMAE: Wide shot centrato sul centro di massa
+      targetPanX = -(centerX / WORLD_WIDTH - 0.5) * canvas.width * 0.15
+      targetPanY = -(centerY / WORLD_HEIGHT - 0.5) * canvas.height * 0.15
+      // Considera sia spread orizzontale che verticale (depth)
+      const totalSpread = spread + depthSpread * 5 // Depth ha più peso
+      targetZoom = 0.7 + (35 - totalSpread) * 0.01
+    } else {
+      // POCHE ANIMAE: Panoramica del mondo - esplora!
+      // Movimento cinematico: la camera vaga lentamente
+      const wanderX = Math.sin(currentTick * 0.002) * canvas.width * 0.2
+      const wanderY = Math.cos(currentTick * 0.0015) * canvas.height * 0.15
+      targetPanX = wanderX
+      targetPanY = wanderY
+      targetZoom = 0.5 + population * 0.025
+    }
+
+    // Limita zoom (range più ampio per universo infinito)
+    targetZoom = Math.max(0.3, Math.min(5.0, targetZoom))
+
+    // Smooth transition (lerp più veloce per streaming fluido)
+    const lerpSpeed = 0.025
+    setPanX(current => current + (targetPanX - current) * lerpSpeed)
+    setPanY(current => current + (targetPanY - current) * lerpSpeed)
+    setZoom(current => current + (targetZoom - current) * lerpSpeed)
+
+  }, [smartCameraEnabled, animae, selectedAnimaId, currentTick])
 
   // Trova l'anima sotto il cursore (considering camera transform)
   const findAnimaAt = useCallback((x: number, y: number, canvas: HTMLCanvasElement) => {
@@ -447,10 +705,15 @@ export default function WorldCanvas({
     const time = timeRef.current
     const tick = tickRef.current
 
-    // Interpola le posizioni verso il target (gestendo wrap-around toroidale)
+    // Interpola le posizioni verso il target con FISICA FLUIDA ORGANICA
     for (const interpolated of interpolatedAnimaeRef.current.values()) {
       let dx = interpolated.targetX - interpolated.displayX
       let dy = interpolated.targetY - interpolated.displayY
+
+      // Calcola velocità per wiggle (basata su spostamento)
+      interpolated.velocityX = dx
+      interpolated.velocityY = dy
+      const speed = Math.sqrt(dx * dx + dy * dy)
 
       // Se la differenza è troppo grande, è un wrap-around: teletrasporta
       if (Math.abs(dx) > WRAP_THRESHOLD_X) {
@@ -464,6 +727,30 @@ export default function WorldCanvas({
       } else {
         interpolated.displayY += dy * LERP_SPEED
       }
+
+      // MOVIMENTO ORGANICO: Aggiungi wiggle basato su stile di movimento
+      const wiggle = calculateOrganicWiggle(
+        interpolated.movementStyle,
+        interpolated.wigglePhase,
+        speed,
+        tick
+      )
+      interpolated.displayX += wiggle.x
+      interpolated.displayY += wiggle.y
+
+      // Aggiorna rotazione verso direzione movimento (smooth)
+      if (speed > 0.1) {
+        const targetRotation = Math.atan2(dy, dx)
+        // Lerp angolare per rotazione smooth
+        let angleDiff = targetRotation - interpolated.rotation
+        while (angleDiff > Math.PI) angleDiff -= Math.PI * 2
+        while (angleDiff < -Math.PI) angleDiff += Math.PI * 2
+        interpolated.rotation += angleDiff * 0.1
+      }
+
+      // Avanza fasi organiche
+      interpolated.wigglePhase += 0.05
+      interpolated.pulsePhase += 0.02
     }
 
     // Aggiorna densità e rileva cluster
@@ -499,26 +786,26 @@ export default function WorldCanvas({
       }
     }
 
-    // Draw subtle grid (solo per l'isola principale)
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.03)'
-    ctx.lineWidth = 1
-
+    // UNIVERSO INFINITO: Niente griglia, solo spazio cosmico
+    // Al posto della griglia, disegniamo stelle lontane per dare profondità
     const cellWidth = width / worldW
     const cellHeight = height / worldH
 
-    for (let x = 0; x <= worldW; x += 5) { // Meno linee per mondi grandi
+    // Stelle distanti (procedurali basate su posizione camera)
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.15)'
+    const starSeed = Math.floor(cam.panX * 0.1) + Math.floor(cam.panY * 0.1) * 1000
+    for (let i = 0; i < 50; i++) {
+      const hash = (starSeed + i * 12345) % 100000
+      const starX = (hash % 1000) / 1000 * width
+      const starY = ((hash / 1000) % 1000) / 1000 * height
+      const starSize = 0.5 + (hash % 100) / 100 * 1.5
+      const twinkle = Math.sin(time * 0.1 + hash) * 0.5 + 0.5
+      ctx.globalAlpha = 0.1 + twinkle * 0.2
       ctx.beginPath()
-      ctx.moveTo((x - worldDimensions.offsetX) * cellWidth, 0)
-      ctx.lineTo((x - worldDimensions.offsetX) * cellWidth, height)
-      ctx.stroke()
+      ctx.arc(starX, starY, starSize, 0, Math.PI * 2)
+      ctx.fill()
     }
-
-    for (let y = 0; y <= worldH; y += 5) {
-      ctx.beginPath()
-      ctx.moveTo(0, (y - worldDimensions.offsetY) * cellHeight)
-      ctx.lineTo(width, (y - worldDimensions.offsetY) * cellHeight)
-      ctx.stroke()
-    }
+    ctx.globalAlpha = 1
 
     // ==========================================
     // ENVIRONMENT EFFECTS LAYER
@@ -581,6 +868,47 @@ export default function WorldCanvas({
     if (brightness < 1) {
       ctx.fillStyle = `rgba(0, 0, 20, ${1 - brightness})`
       ctx.fillRect(0, 0, width, height)
+    }
+
+    // ==========================================
+    // PSEUDO-3D SHADOWS LAYER (drawn first, below Animae)
+    // ==========================================
+    if (pseudo3DEnabled && layerVisibility.animae) {
+      const scaleX = width / WORLD_WIDTH
+      const scaleY = height / WORLD_HEIGHT
+
+      for (const interpolated of interpolatedAnimaeRef.current.values()) {
+        const depth = interpolated.depth ?? 0
+
+        // Solo entità sopra la superficie hanno ombre visibili
+        if (depth > -0.5) {
+          const x = interpolated.displayX * scaleX
+          const y = interpolated.displayY * scaleY
+          const baseRadius = (2 + interpolated.size * 1.5) * Math.min(scaleX, scaleY) / 12
+
+          // Shadow offset aumenta con depth (più alto = ombra più lontana)
+          const heightFactor = Math.max(0, depth + 0.5)
+          const shadowOffsetX = 3 * heightFactor * scaleX
+          const shadowOffsetY = 4 * heightFactor * scaleY
+
+          // Shadow è più grande e diffusa per entità più alte
+          const shadowScale = 1 + heightFactor * 0.5
+          const shadowRadius = baseRadius * shadowScale * 1.5
+          const shadowOpacity = 0.3 * (1 - heightFactor * 0.3)
+
+          // Draw shadow
+          ctx.beginPath()
+          ctx.ellipse(
+            x + shadowOffsetX,
+            y + shadowOffsetY,
+            shadowRadius * 1.2,
+            shadowRadius * 0.6,
+            0, 0, Math.PI * 2
+          )
+          ctx.fillStyle = `rgba(0, 0, 10, ${shadowOpacity})`
+          ctx.fill()
+        }
+      }
     }
 
     // Draw Animae usando le posizioni interpolate e VisualSignature
@@ -651,7 +979,7 @@ export default function WorldCanvas({
     }
   }, [draw])
 
-  // Resize handler
+  // Resize handler - fills entire container for infinite world feel
   useEffect(() => {
     const handleResize = () => {
       const canvas = canvasRef.current
@@ -660,16 +988,15 @@ export default function WorldCanvas({
       const container = canvas.parentElement
       if (!container) return
 
-      // Maintain aspect ratio
+      // Fill entire container - no fixed aspect ratio
+      // The world will map to whatever size we have
       const containerWidth = container.clientWidth
-      const aspectRatio = WORLD_WIDTH / WORLD_HEIGHT
-      const canvasWidth = containerWidth
-      const canvasHeight = containerWidth / aspectRatio
+      const containerHeight = container.clientHeight
 
-      canvas.width = canvasWidth * window.devicePixelRatio
-      canvas.height = canvasHeight * window.devicePixelRatio
-      canvas.style.width = `${canvasWidth}px`
-      canvas.style.height = `${canvasHeight}px`
+      canvas.width = containerWidth * window.devicePixelRatio
+      canvas.height = containerHeight * window.devicePixelRatio
+      canvas.style.width = `${containerWidth}px`
+      canvas.style.height = `${containerHeight}px`
     }
 
     handleResize()
@@ -690,7 +1017,7 @@ export default function WorldCanvas({
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleMouseUp}
-      className="w-full cursor-grab active:cursor-grabbing rounded-lg border border-white/10"
+      className="w-full h-full cursor-grab active:cursor-grabbing"
       style={{ imageRendering: 'pixelated', touchAction: 'none' }}
     />
   )
@@ -957,32 +1284,40 @@ function drawIsland(
 
   // Sfondo dell'isola (leggermente più chiaro del background)
   const isMainIsland = island.id === 'main'
-  const bgAlpha = isMainIsland ? 0.05 : 0.1
 
-  // Gradiente radiale per l'isola
-  const centerX = x + w / 2
-  const centerY = y + h / 2
-  const gradient = ctx.createRadialGradient(centerX, centerY, 0, centerX, centerY, Math.max(w, h) / 2)
-  gradient.addColorStop(0, `rgba(30, 30, 50, ${bgAlpha})`)
-  gradient.addColorStop(1, `rgba(20, 20, 30, ${bgAlpha * 0.5})`)
+  // Per l'isola principale: nessun background visibile (mondo infinito)
+  // Per isole secondarie: gradiente radiale sottile
+  if (!isMainIsland) {
+    const bgAlpha = 0.08
+    const centerX = x + w / 2
+    const centerY = y + h / 2
+    const gradient = ctx.createRadialGradient(centerX, centerY, 0, centerX, centerY, Math.max(w, h) / 2)
+    gradient.addColorStop(0, `rgba(30, 30, 50, ${bgAlpha})`)
+    gradient.addColorStop(0.7, `rgba(25, 25, 40, ${bgAlpha * 0.5})`)
+    gradient.addColorStop(1, `rgba(20, 20, 30, 0)`) // Sfuma a trasparente
 
-  ctx.fillStyle = gradient
-  ctx.fillRect(x, y, w, h)
+    ctx.fillStyle = gradient
+    ctx.fillRect(x, y, w, h)
+  }
+  // L'isola principale non ha background - il cosmos è il background
 
-  // Bordo luminoso dell'isola
-  const borderHue = isMainIsland ? 220 : 180 + (parseInt(island.id.slice(-2), 16) % 60)
-  const pulse = 1 + Math.sin(time * 0.3 + parseInt(island.id.slice(-2), 16)) * 0.1
+  // Bordo luminoso dell'isola - SOLO per isole secondarie
+  // L'isola principale non ha bordo per dare l'impressione di mondo infinito
+  if (!isMainIsland) {
+    const borderHue = 180 + (parseInt(island.id.slice(-2), 16) % 60)
+    const pulse = 1 + Math.sin(time * 0.3 + parseInt(island.id.slice(-2), 16)) * 0.1
 
-  ctx.strokeStyle = `hsla(${borderHue}, 60%, 50%, ${0.2 * pulse})`
-  ctx.lineWidth = 2
-  ctx.strokeRect(x + 1, y + 1, w - 2, h - 2)
+    ctx.strokeStyle = `hsla(${borderHue}, 60%, 50%, ${0.15 * pulse})`
+    ctx.lineWidth = 1
+    ctx.strokeRect(x + 1, y + 1, w - 2, h - 2)
+  }
 
   // Nome dell'isola (solo per isole non principali)
   if (!isMainIsland) {
     ctx.font = `${Math.max(10, 12 * Math.min(scaleX, scaleY))}px monospace`
     ctx.fillStyle = `rgba(150, 180, 255, ${0.5 + Math.sin(time * 0.5) * 0.1})`
     ctx.textAlign = 'center'
-    ctx.fillText(island.name, centerX, y + 15 * scaleY)
+    ctx.fillText(island.name, x + w / 2, y + 15 * scaleY)
   }
 }
 
@@ -1667,10 +2002,18 @@ function drawEnhancedAnima(
   ctx.restore()
 
   // ========================================
-  // APPENDAGES LAYER
+  // APPENDAGES LAYER - ORA CON ANIMAZIONE FLUIDA!
   // ========================================
   if (anima.body && anima.body.appendages && anima.body.appendages.length > 0) {
-    drawAppendages(ctx, x, y, radius, anima.body.appendages, anima.hue, time)
+    drawAppendages(
+      ctx, x, y, radius,
+      anima.body.appendages,
+      anima.hue, time,
+      anima.velocityX || 0,
+      anima.velocityY || 0,
+      anima.rotation || 0,
+      anima.movementStyle || 'float'
+    )
   }
 
   // ========================================
@@ -1813,6 +2156,7 @@ function drawAura(
 /**
  * Disegna tutti gli appendages di un'Anima.
  * Ogni tipo di appendage ha una rappresentazione visiva unica.
+ * ORA CON ANIMAZIONE FLUIDA basata su velocità e movimento!
  */
 function drawAppendages(
   ctx: CanvasRenderingContext2D,
@@ -1821,12 +2165,75 @@ function drawAppendages(
   baseRadius: number,
   appendages: AnimaAppendage[],
   baseHue: number,
-  time: number
+  time: number,
+  velocityX: number = 0,
+  velocityY: number = 0,
+  rotation: number = 0,
+  movementStyle: string = 'float'
 ) {
+  // Calcola velocità per animazioni
+  const speed = Math.sqrt(velocityX * velocityX + velocityY * velocityY)
+  const speedFactor = Math.min(1, speed * 5) // Normalizza velocità
+
   for (const app of appendages) {
     const hue = (baseHue + app.hueShift + 360) % 360
     const dist = baseRadius * (1.2 + app.size * 0.3)
     const appSize = baseRadius * app.size * app.development * 0.5
+
+    // ANIMAZIONE ORGANICA basata su tipo appendice
+    let animOffset = 0
+    let scaleAnim = 1
+
+    // Movimento oscillatorio basato su tipo
+    switch (app.type) {
+      case 'wing':
+        // Ali battono più veloce quando si muove
+        animOffset = Math.sin(time * (0.3 + speedFactor * 0.5)) * 0.4 * speedFactor
+        scaleAnim = 1 + Math.abs(Math.sin(time * 0.4)) * 0.2 * speedFactor
+        break
+      case 'fin':
+        // Pinne ondulano lateralmente
+        animOffset = Math.sin(time * 0.25 + app.position) * 0.3 * (0.3 + speedFactor)
+        break
+      case 'cilia':
+        // Cilia vibrano rapidamente
+        animOffset = Math.sin(time * 0.6 + app.position * 3) * 0.15
+        break
+      case 'leg':
+        // Zampe si muovono alternandosi
+        animOffset = Math.sin(time * 0.35 * (1 + speedFactor) + app.position * 2) * 0.25 * speedFactor
+        break
+      case 'tendril':
+        // Tentacoli ondulano fluidamente
+        animOffset = Math.sin(time * 0.15 + app.position) * 0.35
+        break
+      case 'pseudopod':
+        // Pseudopodi pulsano
+        scaleAnim = 1 + Math.sin(time * 0.2) * 0.3
+        break
+      case 'membrane':
+        // Membrane pulsano con il movimento
+        scaleAnim = 1 + Math.sin(time * 0.25) * 0.15 * (0.5 + speedFactor)
+        break
+      case 'antenna':
+        // Antenne oscillano cercando
+        animOffset = Math.sin(time * 0.12) * 0.2
+        break
+      case 'whisker':
+        // Baffi vibrano leggermente
+        animOffset = Math.sin(time * 0.4 + app.position * 5) * 0.1
+        break
+      case 'biolume':
+        // Bioluminescenza pulsa
+        scaleAnim = 1 + Math.sin(time * 0.18) * 0.25
+        break
+      default:
+        // Leggera oscillazione per tutto il resto
+        animOffset = Math.sin(time * 0.1 + app.position) * 0.05
+    }
+
+    // Drag effect: appendici si piegano nella direzione opposta al movimento
+    const dragAngle = speed > 0.05 ? Math.atan2(-velocityY, -velocityX) * 0.15 * speedFactor : 0
 
     // Calcola posizioni per appendages simmetrici
     const positions = [app.position]
@@ -1834,17 +2241,28 @@ function drawAppendages(
       positions.push(app.position + Math.PI) // Lato opposto
     }
 
-    for (const pos of positions) {
-      const ax = x + Math.cos(pos) * dist
-      const ay = y + Math.sin(pos) * dist
+    for (let i = 0; i < positions.length; i++) {
+      const pos = positions[i]
+      // Aggiungi animazione alla posizione + drag
+      const animatedPos = pos + animOffset + (i === 1 ? -animOffset : 0) + dragAngle
 
-      drawSingleAppendage(ctx, ax, ay, appSize, app.type, hue, app.development, time, pos)
+      const ax = x + Math.cos(animatedPos) * dist
+      const ay = y + Math.sin(animatedPos) * dist
+
+      // Passa fattore scala per appendici che pulsano
+      drawSingleAppendage(
+        ctx, ax, ay,
+        appSize * scaleAnim,
+        app.type, hue, app.development,
+        time, animatedPos, speedFactor
+      )
     }
   }
 }
 
 /**
  * Disegna un singolo appendage basato sul tipo.
+ * speedFactor: 0-1, quanto veloce si sta muovendo l'Anima
  */
 function drawSingleAppendage(
   ctx: CanvasRenderingContext2D,
@@ -1855,7 +2273,8 @@ function drawSingleAppendage(
   hue: number,
   development: number,
   time: number,
-  angle: number
+  angle: number,
+  speedFactor: number = 0
 ) {
   const alpha = 0.6 + development * 0.4
 

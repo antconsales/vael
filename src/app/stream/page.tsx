@@ -3,15 +3,15 @@
 /**
  * VAEL - Stream Page
  *
- * Mirror esatto di /interactive per OBS/streaming.
- * Stessa canvas, stesso audio, ma fullscreen senza UI.
+ * Exact mirror of /interactive for OBS/streaming.
+ * Same canvas, same audio, but fullscreen without UI.
  *
- * L'universo canta sempre - audio sempre attivo.
+ * The universe always sings - audio always active.
  */
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useVael } from '@/hooks/useVael'
-import { useWorldAudioAutoStart } from '@/hooks/useWorldAudio'
+import { useWorldAudio } from '@/hooks/useWorldAudio'
 import { WorldState } from '@/lib/audio/WorldAudio'
 import WorldCanvas from '@/components/WorldCanvas'
 import { LayerVisibility } from '@/components/MapLegend'
@@ -23,8 +23,19 @@ export default function StreamPage() {
     isLoading,
   } = useVael()
 
-  // World Audio - sempre vivo
-  const worldAudio = useWorldAudioAutoStart()
+  // Audio state - visible to user
+  const [showAudioPrompt, setShowAudioPrompt] = useState(true)
+
+  // World Audio - manual control for button
+  const worldAudio = useWorldAudio()
+
+  // Handle audio activation
+  const handleEnableAudio = async () => {
+    const success = await worldAudio.init()
+    if (success) {
+      setShowAudioPrompt(false)
+    }
+  }
 
   // Track population changes for audio events
   const lastStatsRef = useRef<{ population: number; era: number } | null>(null)
@@ -63,6 +74,8 @@ export default function StreamPage() {
         position: a.position,
         hue: a.hue,
         generation: a.generation,
+        // Neural signals for evolved voices (emergent from NEAT network)
+        signals: a.signals,
       })),
     }
 
@@ -126,6 +139,9 @@ export default function StreamPage() {
           selectedAnimaId={null}
           onAnimaClick={() => {}}
           layerVisibility={layerVisibility}
+          smartCameraEnabled={true}
+          pseudo3DEnabled={true}
+          currentTick={stats?.tick || 0}
         />
       )}
 
@@ -141,6 +157,32 @@ export default function StreamPage() {
       <div className="absolute top-4 left-4 text-white/20 text-sm tracking-widest">
         VAEL
       </div>
+
+      {/* Audio activation button - only show if audio not active */}
+      {showAudioPrompt && !worldAudio.isInitialized && (
+        <button
+          onClick={handleEnableAudio}
+          className="absolute top-4 right-4 px-4 py-2 bg-white/10 hover:bg-white/20
+                     border border-white/20 rounded-lg text-white/70 hover:text-white
+                     transition-all duration-300 backdrop-blur-sm flex items-center gap-2"
+        >
+          <span className="text-lg">♪</span>
+          <span className="text-sm">Enable Audio</span>
+        </button>
+      )}
+
+      {/* Audio indicator when active */}
+      {worldAudio.isInitialized && (
+        <button
+          onClick={worldAudio.toggleMute}
+          className="absolute top-4 right-4 p-2 bg-white/5 hover:bg-white/10
+                     border border-white/10 rounded-lg text-white/50 hover:text-white/70
+                     transition-all duration-300"
+          title={worldAudio.isMuted ? 'Unmute' : 'Mute'}
+        >
+          <span className="text-lg">{worldAudio.isMuted ? '🔇' : '🔊'}</span>
+        </button>
+      )}
     </div>
   )
 }

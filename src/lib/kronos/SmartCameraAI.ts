@@ -1,0 +1,696 @@
+/**
+ * KRONOS - Smart Camera AI
+ *
+ * Sistema AI cinematografico che decide autonomamente cosa inquadrare.
+ * Analizza eventi, comportamenti, interazioni e crea sequenze dinamiche.
+ *
+ * FEATURES:
+ * - Auto-detect eventi interessanti
+ * - Score-based subject selection
+ * - Cinematographic shot composition
+ * - Dynamic camera movements (dolly, pan, zoom)
+ * - Story arc awareness (segue narrative)
+ * - Multi-subject tracking
+ * - Integrated with Pseudo-3D system
+ */
+
+import type { Vector2D, Anima, World, WorldEvent, AnimaId } from '../types'
+import type { KronosEvent, CameraState, CameraMode } from './types'
+import { Camera3D, createCamera3D, updateCamera3D, focusCameraOn, setCameraHeight } from '../visual/Pseudo3D'
+
+// ============================================================================
+// CONFIGURATION
+// ============================================================================
+
+export interface SmartCameraConfig {
+  /** Quanto spesso riconsiderare il soggetto (ticks) */
+  reconsiderInterval: number
+  /** Durata minima di un shot (ticks) */
+  minShotDuration: number
+  /** Durata massima di un shot (ticks) */
+  maxShotDuration: number
+  /** Soglia interesse per cambiare soggetto */
+  interestThreshold: number
+  /** Peso eventi recenti */
+  eventRecencyWeight: number
+  /** Peso rarità comportamento */
+  rarityWeight: number
+  /** Peso importanza sociale */
+  socialWeight: number
+  /** Peso movimento */
+  movementWeight: number
+  /** Smoothness del movimento camera */
+  smoothness: number
+  /** Abilita mode cinematico (transizioni elaborate) */
+  cinematicMode: boolean
+}
+
+export const DEFAULT_CAMERA_CONFIG: SmartCameraConfig = {
+  reconsiderInterval: 60,  // ogni secondo a 60fps
+  minShotDuration: 120,    // 2 secondi minimo
+  maxShotDuration: 600,    // 10 secondi massimo
+  interestThreshold: 30,
+  eventRecencyWeight: 2.0,
+  rarityWeight: 1.5,
+  socialWeight: 1.2,
+  movementWeight: 0.8,
+  smoothness: 5,
+  cinematicMode: true,
+}
+
+// ============================================================================
+// TYPES
+// ============================================================================
+
+/** Tipo di shot cinematografico */
+export type ShotType =
+  | 'wide'           // Panoramica, molti soggetti
+  | 'medium'         // Gruppo piccolo
+  | 'close'          // Singolo soggetto
+  | 'extreme_close'  // Dettaglio
+  | 'tracking'       // Segue movimento
+  | 'dolly'          // Avvicinamento/allontanamento
+  | 'pan'            // Rotazione orizzontale
+  | 'crane'          // Movimento verticale (altezza camera 3D)
+
+/** Soggetto potenziale per la camera */
+export interface CameraSubject {
+  id: string
+  type: 'anima' | 'group' | 'zone' | 'event' | 'interaction'
+  position: Vector2D
+  /** Score di interesse (0-100) */
+  interestScore: number
+  /** Motivo dell'interesse */
+  reason: string
+  /** Entità coinvolte */
+  involvedAnimae: AnimaId[]
+  /** Durata suggerita per shot */
+  suggestedDuration: number
+  /** Tipo di shot suggerito */
+  suggestedShot: ShotType
+  /** Zoom suggerito */
+  suggestedZoom: number
+  /** Altezza camera 3D suggerita */
+  suggestedHeight: number
+}
+
+/** Decisione corrente della camera AI */
+export interface CameraDecision {
+  subject: CameraSubject | null
+  shotType: ShotType
+  startTick: number
+  plannedDuration: number
+  /** Transizione in corso */
+  transitioning: boolean
+  transitionProgress: number
+  /** Shot precedente (per confronto) */
+  previousSubject: CameraSubject | null
+}
+
+/** Sequenza cinematica (serie di shot pianificati) */
+export interface CinematicSequence {
+  id: string
+  shots: {
+    subject: CameraSubject
+    duration: number
+    transition: 'cut' | 'dissolve' | 'whip_pan' | 'dolly'
+  }[]
+  currentIndex: number
+  reason: string
+}
+
+/** Statistiche della camera per analytics */
+export interface CameraStats {
+  totalShots: number
+  averageShotDuration: number
+  subjectsByType: Record<string, number>
+  mostTrackedAnima: AnimaId | null
+  cinematicSequencesTriggered: number
+}
+
+// ============================================================================
+// INTEREST SCORING
+// ============================================================================
+
+/**
+ * Calcola score di interesse per un'Anima.
+ */
+export function calculateAnimaInterest(
+  anima: Anima,
+  world: World,
+  recentEvents: WorldEvent[],
+  config: SmartCameraConfig = DEFAULT_CAMERA_CONFIG
+): number {
+  let score = 0
+
+  // Base: stato attuale
+  const stateScores: Record<string, number> = {
+    awake: 5,
+    resting: 2,
+    dreaming: 15,
+    creating: 25,
+    bonding: 30,
+    wandering: 3,
+    dying: 50,
+    fighting: 40,
+    teaching: 35,
+    learning: 20,
+    nurturing: 25,
+    socializing: 15,
+    eating: 8,
+  }
+  score += stateScores[anima.state] || 5
+
+  // Energia critica (drammatico)
+  if (anima.energy < 20) {
+    score += (20 - anima.energy) * 2  // Max +40
+  }
+
+  // Generazione alta (antenato importante)
+  if (anima.generation >= 5) {
+    score += anima.generation * 2  // Max ~+20
+  }
+
+  // Molti legami (hub sociale)
+  score += anima.relationships.length * config.socialWeight * 3
+
+  // Eventi recenti che coinvolgono questa Anima
+  const animaEvents = recentEvents.filter(e => {
+    const data = e.data as Record<string, unknown>
+    const participants = data.participants as string[] | undefined
+    return (
+      data.animaId === anima.id ||
+      data.targetId === anima.id ||
+      participants?.includes(anima.id)
+    )
+  })
+  score += animaEvents.length * 10 * config.eventRecencyWeight
+
+  // Movimento (più interessante se si muove)
+  const velocity = anima.physics?.velocity
+  if (velocity) {
+    const speed = Math.sqrt(velocity.x * velocity.x + velocity.y * velocity.y)
+    score += speed * config.movementWeight * 10
+  }
+
+  // Rarità stato (stati rari = più interessante)
+  const allStates = world.animae.map(a => a.state)
+  const stateFrequency = allStates.filter(s => s === anima.state).length / allStates.length
+  score += (1 - stateFrequency) * 20 * config.rarityWeight
+
+  // Emozione forte
+  const emotionScores: Record<string, number> = {
+    peaceful: 3,
+    curious: 10,
+    joyful: 15,
+    lonely: 20,
+    anxious: 25,
+    creative: 20,
+    nostalgic: 15,
+    angry: 30,
+    affectionate: 25,
+    hopeful: 10,
+  }
+  score += emotionScores[anima.emotion] || 5
+
+  // Sta usando un tool? (raro e interessante)
+  if (anima.inventory && anima.inventory.length > 0) {
+    score += 15
+  }
+
+  // Emergent state attivo (segnali, emozioni emergenti)
+  if (anima.emergentState) {
+    const signalStrength = anima.emergentState.signals.reduce((a, b) => a + Math.abs(b), 0)
+    score += signalStrength * 5
+  }
+
+  return Math.min(100, score)
+}
+
+/**
+ * Trova gruppi interessanti (interazioni multiple).
+ */
+export function findInterestingGroups(
+  world: World,
+  recentEvents: WorldEvent[]
+): CameraSubject[] {
+  const groups: CameraSubject[] = []
+  const processed = new Set<string>()
+
+  for (const anima of world.animae) {
+    if (processed.has(anima.id)) continue
+
+    // Trova Animae vicine
+    const nearby = world.animae.filter(other =>
+      other.id !== anima.id &&
+      !processed.has(other.id) &&
+      Math.abs(other.position.x - anima.position.x) < 8 &&
+      Math.abs(other.position.y - anima.position.y) < 8
+    )
+
+    if (nearby.length >= 2) {
+      // Gruppo trovato!
+      const group = [anima, ...nearby]
+      const ids = group.map(a => a.id)
+      ids.forEach(id => processed.add(id))
+
+      // Calcola centro e interesse
+      const center = {
+        x: group.reduce((sum, a) => sum + a.position.x, 0) / group.length,
+        y: group.reduce((sum, a) => sum + a.position.y, 0) / group.length,
+      }
+
+      // Score basato su stati/interazioni
+      let score = 20 * group.length // Base per gruppo
+
+      // Bonus se stanno interagendo
+      const interacting = group.filter(a =>
+        a.state === 'bonding' || a.state === 'socializing' || a.state === 'teaching'
+      ).length
+      score += interacting * 15
+
+      // Bonus per eventi recenti nel gruppo
+      const groupEvents = recentEvents.filter(e =>
+        ids.includes(e.data.animaId as string) || ids.includes(e.data.targetId as string)
+      ).length
+      score += groupEvents * 10
+
+      groups.push({
+        id: `group_${ids.join('_').slice(0, 20)}`,
+        type: 'group',
+        position: center,
+        interestScore: Math.min(100, score),
+        reason: `Gruppo di ${group.length} Animae`,
+        involvedAnimae: ids,
+        suggestedDuration: 300 + group.length * 60,
+        suggestedShot: group.length > 4 ? 'wide' : 'medium',
+        suggestedZoom: Math.max(0.8, 1.5 - group.length * 0.1),
+        suggestedHeight: 0.6,
+      })
+    }
+  }
+
+  return groups
+}
+
+/**
+ * Trova eventi in corso che meritano attenzione.
+ */
+export function findActiveEvents(
+  world: World,
+  recentEvents: WorldEvent[]
+): CameraSubject[] {
+  const subjects: CameraSubject[] = []
+
+  // Eventi importanti negli ultimi 100 tick
+  const importantEvents = recentEvents.filter(e =>
+    e.type === 'birth' ||
+    e.type === 'transcendence' ||
+    e.type === 'bond_formed' ||
+    e.type === 'glyph_created' ||
+    e.type === 'era_change' ||
+    e.type === 'mass_event'
+  )
+
+  for (const event of importantEvents) {
+    // Trova posizione dell'evento
+    let position: Vector2D | null = null
+    let involvedAnimae: AnimaId[] = []
+
+    if (event.data.animaId) {
+      const anima = world.animae.find(a => a.id === event.data.animaId)
+      if (anima) {
+        position = anima.position
+        involvedAnimae.push(anima.id)
+      }
+    }
+
+    if (event.data.position) {
+      position = event.data.position as Vector2D
+    }
+
+    if (!position) continue
+
+    // Score basato su tipo evento
+    const eventScores: Record<string, number> = {
+      birth: 70,
+      transcendence: 90,
+      bond_formed: 50,
+      glyph_created: 60,
+      era_change: 100,
+      mass_event: 85,
+      user_gift: 40,
+      user_spawn: 55,
+    }
+
+    const score = eventScores[event.type] || 30
+
+    subjects.push({
+      id: `event_${event.id}`,
+      type: 'event',
+      position,
+      interestScore: score,
+      reason: `Evento: ${event.type}`,
+      involvedAnimae,
+      suggestedDuration: event.type === 'transcendence' ? 300 : 180,
+      suggestedShot: score > 70 ? 'close' : 'medium',
+      suggestedZoom: score > 70 ? 2.0 : 1.5,
+      suggestedHeight: event.type === 'transcendence' ? 0.3 : 0.5,
+    })
+  }
+
+  return subjects
+}
+
+// ============================================================================
+// SMART CAMERA AI CLASS
+// ============================================================================
+
+export class SmartCameraAI {
+  private config: SmartCameraConfig
+  private camera3D: Camera3D
+  private decision: CameraDecision
+  private currentSequence: CinematicSequence | null = null
+  private stats: CameraStats
+  private lastReconsiderTick: number = 0
+  private recentSubjects: CameraSubject[] = []
+
+  constructor(
+    worldWidth: number,
+    worldHeight: number,
+    config: SmartCameraConfig = DEFAULT_CAMERA_CONFIG
+  ) {
+    this.config = config
+    this.camera3D = createCamera3D(
+      { x: worldWidth / 2, y: worldHeight / 2 },
+      1.0
+    )
+    this.decision = {
+      subject: null,
+      shotType: 'wide',
+      startTick: 0,
+      plannedDuration: 300,
+      transitioning: false,
+      transitionProgress: 0,
+      previousSubject: null,
+    }
+    this.stats = {
+      totalShots: 0,
+      averageShotDuration: 0,
+      subjectsByType: {},
+      mostTrackedAnima: null,
+      cinematicSequencesTriggered: 0,
+    }
+  }
+
+  /**
+   * Update camera ogni tick.
+   * Ritorna lo stato camera3D aggiornato.
+   */
+  update(
+    world: World,
+    recentEvents: WorldEvent[],
+    tick: number,
+    deltaTime: number
+  ): Camera3D {
+    // Smooth camera movement
+    this.camera3D = updateCamera3D(this.camera3D, deltaTime, this.config.smoothness)
+
+    // Check if we should reconsider subject
+    const shotDuration = tick - this.decision.startTick
+    const shouldReconsider =
+      tick - this.lastReconsiderTick >= this.config.reconsiderInterval ||
+      shotDuration >= this.decision.plannedDuration ||
+      this.hasHighPriorityEvent(recentEvents)
+
+    if (shouldReconsider) {
+      this.reconsiderSubject(world, recentEvents, tick)
+      this.lastReconsiderTick = tick
+    }
+
+    // Update current tracking
+    if (this.decision.subject) {
+      this.updateTracking(world, tick)
+    }
+
+    // Update transition
+    if (this.decision.transitioning) {
+      this.decision.transitionProgress += deltaTime * 2
+      if (this.decision.transitionProgress >= 1) {
+        this.decision.transitioning = false
+        this.decision.transitionProgress = 0
+      }
+    }
+
+    // Handle cinematic sequence
+    if (this.currentSequence) {
+      this.updateCinematicSequence(tick)
+    }
+
+    return this.camera3D
+  }
+
+  /**
+   * Force focus on specific event (from Director).
+   */
+  forceFocus(event: KronosEvent): void {
+    const subject: CameraSubject = {
+      id: `forced_${event.id}`,
+      type: 'event',
+      position: event.location,
+      interestScore: 100,
+      reason: `Diretto: ${event.type}`,
+      involvedAnimae: event.subjects || [],
+      suggestedDuration: 300,
+      suggestedShot: event.importance >= 80 ? 'extreme_close' : 'close',
+      suggestedZoom: event.importance >= 80 ? 3.0 : 2.0,
+      suggestedHeight: event.importance >= 80 ? 0.2 : 0.4,
+    }
+
+    this.transitionToSubject(subject, 0)
+  }
+
+  /**
+   * Start a cinematic sequence for major events.
+   */
+  startCinematicSequence(reason: string, subjects: CameraSubject[]): void {
+    if (subjects.length === 0) return
+
+    this.currentSequence = {
+      id: `seq_${Date.now()}`,
+      shots: subjects.map((s, i) => ({
+        subject: s,
+        duration: s.suggestedDuration,
+        transition: i === 0 ? 'cut' : (i % 2 === 0 ? 'dissolve' : 'whip_pan'),
+      })),
+      currentIndex: 0,
+      reason,
+    }
+
+    this.stats.cinematicSequencesTriggered++
+
+    // Start first shot
+    const firstShot = this.currentSequence.shots[0]
+    this.transitionToSubject(firstShot.subject, 0)
+  }
+
+  /**
+   * Get current camera state.
+   */
+  getCamera3D(): Camera3D {
+    return this.camera3D
+  }
+
+  /**
+   * Get current decision info.
+   */
+  getDecision(): CameraDecision {
+    return { ...this.decision }
+  }
+
+  /**
+   * Get stats.
+   */
+  getStats(): CameraStats {
+    return { ...this.stats }
+  }
+
+  /**
+   * Manually set camera position (for user override).
+   */
+  setManualPosition(position: Vector2D, zoom: number): void {
+    this.camera3D = focusCameraOn(this.camera3D, position, zoom)
+    this.decision.subject = null
+  }
+
+  // ---------------------------------------------------------------------------
+  // PRIVATE METHODS
+  // ---------------------------------------------------------------------------
+
+  private reconsiderSubject(
+    world: World,
+    recentEvents: WorldEvent[],
+    tick: number
+  ): void {
+    // Collect all potential subjects
+    const subjects: CameraSubject[] = []
+
+    // Individual Animae
+    for (const anima of world.animae) {
+      const interest = calculateAnimaInterest(anima, world, recentEvents, this.config)
+      if (interest >= this.config.interestThreshold) {
+        subjects.push({
+          id: anima.id,
+          type: 'anima',
+          position: anima.position,
+          interestScore: interest,
+          reason: `${anima.name} (${anima.state})`,
+          involvedAnimae: [anima.id],
+          suggestedDuration: 180 + interest * 3,
+          suggestedShot: interest > 70 ? 'close' : 'medium',
+          suggestedZoom: interest > 70 ? 2.0 : 1.2,
+          suggestedHeight: 0.5,
+        })
+      }
+    }
+
+    // Groups
+    const groups = findInterestingGroups(world, recentEvents)
+    subjects.push(...groups)
+
+    // Events
+    const eventSubjects = findActiveEvents(world, recentEvents)
+    subjects.push(...eventSubjects)
+
+    // Sort by interest
+    subjects.sort((a, b) => b.interestScore - a.interestScore)
+
+    // Avoid showing same subject too often (variety)
+    const recentIds = this.recentSubjects.slice(-5).map(s => s.id)
+    const nonRepeat = subjects.filter(s => !recentIds.includes(s.id))
+
+    // Select best subject
+    const best = nonRepeat.length > 0 ? nonRepeat[0] : subjects[0]
+
+    if (best) {
+      // Check if significantly more interesting than current
+      const currentScore = this.decision.subject?.interestScore ?? 0
+      const improvement = best.interestScore - currentScore
+
+      if (!this.decision.subject || improvement > 20 || this.shotExpired(tick)) {
+        this.transitionToSubject(best, tick)
+      }
+    }
+  }
+
+  private transitionToSubject(subject: CameraSubject, tick: number): void {
+    // Update stats
+    if (this.decision.subject) {
+      const duration = tick - this.decision.startTick
+      this.stats.totalShots++
+      this.stats.averageShotDuration =
+        (this.stats.averageShotDuration * (this.stats.totalShots - 1) + duration) / this.stats.totalShots
+
+      this.stats.subjectsByType[this.decision.subject.type] =
+        (this.stats.subjectsByType[this.decision.subject.type] || 0) + 1
+    }
+
+    // Save previous
+    this.decision.previousSubject = this.decision.subject
+
+    // Set new subject
+    this.decision.subject = subject
+    this.decision.shotType = subject.suggestedShot
+    this.decision.startTick = tick
+    this.decision.plannedDuration = Math.min(
+      this.config.maxShotDuration,
+      Math.max(this.config.minShotDuration, subject.suggestedDuration)
+    )
+    this.decision.transitioning = this.config.cinematicMode
+    this.decision.transitionProgress = 0
+
+    // Track for variety
+    this.recentSubjects.push(subject)
+    if (this.recentSubjects.length > 10) {
+      this.recentSubjects.shift()
+    }
+
+    // Update camera
+    this.camera3D = focusCameraOn(this.camera3D, subject.position, subject.suggestedZoom)
+    this.camera3D = setCameraHeight(this.camera3D, subject.suggestedHeight)
+  }
+
+  private updateTracking(world: World, tick: number): void {
+    if (!this.decision.subject) return
+
+    // If tracking an anima, follow it
+    if (this.decision.subject.type === 'anima') {
+      const anima = world.animae.find(a => a.id === this.decision.subject!.id)
+      if (anima) {
+        this.decision.subject.position = anima.position
+        this.camera3D = focusCameraOn(this.camera3D, anima.position)
+      }
+    }
+
+    // If tracking a group, update center
+    if (this.decision.subject.type === 'group') {
+      const group = world.animae.filter(a =>
+        this.decision.subject!.involvedAnimae.includes(a.id)
+      )
+      if (group.length > 0) {
+        const center = {
+          x: group.reduce((sum, a) => sum + a.position.x, 0) / group.length,
+          y: group.reduce((sum, a) => sum + a.position.y, 0) / group.length,
+        }
+        this.decision.subject.position = center
+        this.camera3D = focusCameraOn(this.camera3D, center)
+      }
+    }
+  }
+
+  private updateCinematicSequence(tick: number): void {
+    if (!this.currentSequence) return
+
+    const currentShot = this.currentSequence.shots[this.currentSequence.currentIndex]
+    const shotStart = this.decision.startTick
+    const elapsed = tick - shotStart
+
+    if (elapsed >= currentShot.duration) {
+      // Next shot
+      this.currentSequence.currentIndex++
+
+      if (this.currentSequence.currentIndex >= this.currentSequence.shots.length) {
+        // Sequence complete
+        this.currentSequence = null
+        return
+      }
+
+      const nextShot = this.currentSequence.shots[this.currentSequence.currentIndex]
+      this.transitionToSubject(nextShot.subject, tick)
+    }
+  }
+
+  private shotExpired(tick: number): boolean {
+    return tick - this.decision.startTick >= this.decision.plannedDuration
+  }
+
+  private hasHighPriorityEvent(events: WorldEvent[]): boolean {
+    return events.some(e =>
+      e.type === 'transcendence' ||
+      e.type === 'era_change' ||
+      e.type === 'mass_event'
+    )
+  }
+}
+
+// ============================================================================
+// FACTORY
+// ============================================================================
+
+export function createSmartCameraAI(
+  worldWidth: number,
+  worldHeight: number,
+  config?: Partial<SmartCameraConfig>
+): SmartCameraAI {
+  return new SmartCameraAI(worldWidth, worldHeight, { ...DEFAULT_CAMERA_CONFIG, ...config })
+}

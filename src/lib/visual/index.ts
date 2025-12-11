@@ -45,3 +45,42 @@ export {
   type CosmicEventType,
   type RenderInstruction,
 } from './CosmicEvents'
+
+// Pseudo-3D Rendering - Depth, parallax, perspective
+export {
+  // Config
+  DEFAULT_PSEUDO3D_CONFIG,
+  type Pseudo3DConfig,
+
+  // Types
+  type RenderLayer,
+  type RenderEntity,
+  type Camera3D,
+  type Pseudo3DFrame,
+  type AnimaRenderData3D,
+
+  // Core functions
+  normalizeDepth3D,
+  getPerspectiveScale,
+  getParallaxFactor,
+  calculateFogFactor,
+  calculateScreenPosition,
+  calculateShadow,
+
+  // Layer management
+  getLayerIndex,
+  createEmptyLayers,
+
+  // Main processor
+  processEntitiesTo3D,
+
+  // Camera utilities
+  createCamera3D,
+  updateCamera3D,
+  focusCameraOn,
+  setCameraHeight,
+
+  // Shader integration
+  entityToShaderData,
+  prepareRenderBatch,
+} from './Pseudo3D'

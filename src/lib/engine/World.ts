@@ -99,6 +99,7 @@ import {
   playSoundEmission,
 } from './SoundEngine'
 import type { SoundEmission } from '../types'
+import { sensorySystem } from './SensorySystem'
 
 // ============================================================================
 // NUOVI SISTEMI EMERGENTI
@@ -166,6 +167,27 @@ import {
   getArtifactEffectsAt,
   createInventory,
 } from './ToolSystem'
+
+// ============================================================================
+// LEGGI NATURALI E STREAMING
+// ============================================================================
+import {
+  tickNatureLaws,
+  getBirthModifierFromCapacity,
+  getEnergyModifierFromDensity,
+  getOrganismBonus,
+  calculateCompetition,
+  getCompetitionFitnessModifier,
+  getCooperationBonus,
+  getTerritoryResourceModifier,
+  getEcosystemStats,
+  type Organism,
+} from './NatureLaws'
+import {
+  tickStreaming,
+  resetAllStreamingState,
+  type StreamingTickResult,
+} from '../streaming'
 
 // ============================================================================
 // FACTORY
@@ -406,12 +428,15 @@ function createBiomeGrid(width: number, height: number): BiomeCell[][] {
  * 6. Genera eventi
  * 7. Aggiorna statistiche
  */
-export function tick(world: WorldType): { world: WorldType; events: WorldEvent[] } {
+export async function tick(world: WorldType): Promise<{ world: WorldType; events: WorldEvent[] }> {
   const events: WorldEvent[] = []
   const newTick = world.time.tick + 1
 
   // 0. Inizializza Soul Systems (una volta sola)
   initializeSoulSystems(newTick)
+
+  // 0.1. Aggiorna sistema sensoriale (decay feromoni)
+  sensorySystem.update(newTick)
 
   // 1. Aggiorna tempo
   const newTime = updateTime(world.time, newTick)
@@ -796,6 +821,10 @@ export function tick(world: WorldType): { world: WorldType; events: WorldEvent[]
   // 4. Rimuovi trascese
   animae = animae.filter(a => a.transcendedAtTick === null)
 
+  // 4.5 Aggiorna carrying capacity per zone (per nascite e competizione)
+  const { updateCarryingCapacities } = await import('./NatureLaws')
+  const carryingCapacities = updateCarryingCapacities(animae, getZoneAt)
+
   // 5. Gestisci nascite (la scarsità riduce nascite, boost le aumenta)
   const birthResult = handleBirths(animae, newTick, newTime, scarcityModifier * boostMods.birthMultiplier)
   animae = birthResult.animae
@@ -883,6 +912,162 @@ export function tick(world: WorldType): { world: WorldType; events: WorldEvent[]
   // HARD CAP: limita risorse per evitare overflow memoria
   if (resources.length > RESOURCES.MAX_TOTAL) {
     resources = resources.slice(0, RESOURCES.MAX_TOTAL)
+  }
+
+  // ============================================================================
+  // 9.2 LEGGI NATURALI: Termodinamica, carrying capacity, aggregazione
+  // ============================================================================
+  const natureLawsResult = tickNatureLaws(animae, resources, newTick, getZoneAt)
+
+  // Eventi per nuovi organismi (aggregazione cellulare)
+  for (const organism of natureLawsResult.newOrganisms) {
+    events.push(createEvent(newTick, 'mass_event', {
+      type: 'organism_formed',
+      organismName: organism.name,
+      cellCount: organism.cells.length,
+      formation: organism.formation,
+    }))
+  }
+
+  // Eventi per organismi dissolti
+  for (const organism of natureLawsResult.dissolvedOrganisms) {
+    events.push(createEvent(newTick, 'mass_event', {
+      type: 'organism_dissolved',
+      organismName: organism.name,
+    }))
+  }
+
+  // ============================================================================
+  // 9.3 STREAMING: Twitch/YouTube integration, Divine Powers, Subscriber Animae
+  // ============================================================================
+  let streamingResult: StreamingTickResult | null = null
+  // Processa streaming ogni 5 tick per performance
+  if (newTick % 5 === 0) {
+    try {
+      streamingResult = await tickStreaming(
+        animae,
+        resources.map(r => ({ id: r.id, type: r.type, position: r.position })),
+        newTime,
+        {
+          population: livingCount,
+          totalBirths: world.stats.totalBirths,
+          totalTranscendences: world.stats.totalTranscendences,
+          maxGeneration: Math.max(...animae.map(a => a.generation), 0),
+          averageEnergy: animae.reduce((sum, a) => sum + a.energy, 0) / Math.max(1, livingCount),
+          averageAge: animae.reduce((sum, a) => sum + a.age, 0) / Math.max(1, livingCount),
+          density: livingCount / (bounds.maxX - bounds.minX) / (bounds.maxY - bounds.minY),
+          availableEnergy,
+        },
+        events,
+        newTick,
+        bounds
+      )
+
+      // Aggiungi nuove Animae da subscriber
+      if (streamingResult.newAnimae.length > 0) {
+        animae.push(...streamingResult.newAnimae)
+        for (const newAnima of streamingResult.newAnimae) {
+          events.push(createEvent(newTick, 'birth', {
+            animaId: newAnima.id,
+            name: newAnima.name,
+            type: 'subscriber_anima',
+            generation: newAnima.generation,
+          }))
+        }
+      }
+
+      // Gestisci Animae subscriber scadute
+      for (const expiredSub of streamingResult.expiredSubscriberAnimae) {
+        // Segna l'anima per trascendenza gentile (usiamo 'peaceful' per sub scadute)
+        const idx = animae.findIndex(a => a.id === expiredSub.id)
+        if (idx >= 0) {
+          animae[idx] = {
+            ...animae[idx],
+            transcendedAtTick: newTick,
+            transcendenceCause: 'peaceful',
+          }
+        }
+      }
+
+      // Aggiungi nuove risorse da divine powers
+      for (const newRes of streamingResult.newResources) {
+        resources.push({
+          id: newRes.id,
+          type: newRes.type as any,
+          position: newRes.position,
+          depth: 0,
+          quantity: 50,
+          maxQuantity: 100,
+          createdAtTick: newTick,
+          regenerationRate: 0.1,
+          physics: {
+            mass: 1,
+            isMovable: true,
+            emitsForce: false,
+          },
+          visual: {
+            hue: 60,
+            saturation: 80,
+            lightness: 50,
+            shape: 'blob',
+            glowing: true,
+            glowIntensity: 0.5,
+            pulseRate: 1,
+            scale: 1,
+          },
+        })
+      }
+
+      // Rimuovi risorse distrutte da divine powers
+      if (streamingResult.removedResourceIds.length > 0) {
+        resources = resources.filter(r => !streamingResult!.removedResourceIds.includes(r.id))
+      }
+
+      // Aggiungi eventi weather da divine powers
+      for (const weatherEvent of streamingResult.newWeatherEvents) {
+        weather.push({
+          id: weatherEvent.id,
+          type: weatherEvent.type as any,
+          position: weatherEvent.position,
+          radius: weatherEvent.radius,
+          intensity: 1.0,
+          duration: 500,
+          startedAtTick: newTick,
+          effects: {},
+        })
+      }
+
+      // Eventi streaming per UI
+      for (const streamEvent of streamingResult.events) {
+        events.push(createEvent(newTick, 'mass_event', {
+          type: 'streaming_event',
+          subType: streamEvent.type,
+          ...streamEvent.data,
+        }))
+      }
+
+      // Narrazione LLM
+      if (streamingResult.narration) {
+        events.push(createEvent(newTick, 'mass_event', {
+          type: 'narration',
+          text: streamingResult.narration.text,
+          trigger: streamingResult.narration.trigger,
+          importance: streamingResult.narration.importance,
+        }))
+      }
+    } catch (error) {
+      // Streaming error non deve crashare il mondo
+      console.warn('[VAEL] Streaming tick error:', error)
+    }
+  }
+
+  // Calcola modificatori globali da streaming
+  const streamingModifiers = streamingResult?.modifiers || {
+    evolutionMultiplier: 1.0,
+    reproductionMultiplier: 1.0,
+    cognitiveMultiplier: 1.0,
+    timeScale: 1.0,
+    energyModifier: 0,
   }
 
   // ============================================================================
@@ -1449,12 +1634,18 @@ function handleBirths(
     const zone = getZoneAt(anima.position)
     const zoneModifier = ZONES[zone].modifiers.birthChance
 
+    // === CARRYING CAPACITY: La zona ha raggiunto il limite di supporto? ===
+    const capacityModifier = getBirthModifierFromCapacity(zone)
+
     // === SELEZIONE NATURALE: fitness alto = più probabilità di riprodursi ===
     const fitness = anima.fitness?.total ?? 0.5
     // Fitness modifica probabilità: 0.2 fitness → 0.5x, 0.5 fitness → 1x, 0.8 fitness → 1.6x
     const fitnessModifier = 0.4 + fitness * 1.2
 
-    const birthChance = BIRTH.BASE_BIRTH_CHANCE * softCapModifier * seasonModifier * zoneModifier * scarcityBirthModifier * fitnessModifier
+    // === BONUS ORGANISMO: cellule in organismi hanno bonus riproduzione ===
+    const organismBonus = 1 + getOrganismBonus(anima.id) * 0.5
+
+    const birthChance = BIRTH.BASE_BIRTH_CHANCE * softCapModifier * seasonModifier * zoneModifier * scarcityBirthModifier * fitnessModifier * capacityModifier * organismBonus
 
     if (randomChance(birthChance)) {
       // Cerca partner nelle vicinanze (opzionale)
@@ -1713,9 +1904,16 @@ function ageAnimaWithScarcity(
   scarcityModifier: number
 ): AnimaType {
   const zoneModifier = ZONES[zone].modifiers.energyDrain
-  // La scarsità aumenta il consumo energia (scarsityModifier basso = più consumo)
+  // La scarsità aumenta il consumo energia (scarcityModifier basso = più consumo)
   const scarcityDrain = 1 + (1 - scarcityModifier) * 0.5
-  const energyDrain = ANIMA.BASE_ENERGY_DRAIN * zoneModifier * scarcityDrain
+
+  // === DENSITÀ: Zone sovrappopolate consumano più energia ===
+  const densityModifier = getEnergyModifierFromDensity(zone)
+
+  // === ORGANISMO: Cellule in organismi sono più efficienti ===
+  const organismEfficiency = 1 - getOrganismBonus(anima.id)
+
+  const energyDrain = ANIMA.BASE_ENERGY_DRAIN * zoneModifier * scarcityDrain * densityModifier * organismEfficiency
 
   const newEnergy = Math.max(0, anima.energy - energyDrain)
   const newAge = anima.age + 1
@@ -1963,6 +2161,13 @@ export function createWorldSnapshot(world: WorldType): {
     }
     /** NEAT genome per visualizzazione rete neurale */
     genome?: NEATGenome
+    /** Segnali neurali emessi (per vocalizzazione evoluta) */
+    signals?: {
+      signal1: number
+      signal2: number
+      signal3: number
+      signal4: number
+    }
   }[]
 } {
   return {
@@ -2030,6 +2235,13 @@ export function createWorldSnapshot(world: WorldType): {
         } : undefined,
         // NEAT genome per visualizzazione rete neurale (opzionale, solo se richiesto)
         genome: a.neatGenome,
+        // Segnali neurali emessi (per vocalizzazione evoluta)
+        signals: a.emergentState?.signals ? {
+          signal1: a.emergentState.signals[0],
+          signal2: a.emergentState.signals[1],
+          signal3: a.emergentState.signals[2],
+          signal4: a.emergentState.signals[3],
+        } : undefined,
       })),
   }
 }

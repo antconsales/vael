@@ -3,8 +3,8 @@
 /**
  * DirectMessagePanel - Thronglets-style Fourth Wall Breaking UI
  *
- * Mostra messaggi diretti dalle Animae al Creatore.
- * Inizia carino, diventa progressivamente inquietante.
+ * Shows direct messages from Animae to the Creator.
+ * Starts cute, becomes progressively unsettling.
  */
 
 import { useState, useEffect, useCallback } from 'react'
@@ -87,7 +87,7 @@ export function DirectMessagePanel({ onClose, tick }: DirectMessagePanelProps) {
   const [showHistory, setShowHistory] = useState(false)
   const [glitchEffect, setGlitchEffect] = useState(false)
 
-  // Aggiorna dati
+  // Update data
   const refreshData = useCallback(() => {
     const unread = getUnreadMessages()
     const recent = getRecentMessages(30)
@@ -100,7 +100,7 @@ export function DirectMessagePanel({ onClose, tick }: DirectMessagePanelProps) {
     setPhase(currentPhase)
     setKarma(currentKarma)
 
-    // Effetto glitch per fasi avanzate
+    // Glitch effect for advanced phases
     if (['awareness', 'existential', 'judgment', 'transcendent'].includes(currentPhase)) {
       if (Math.random() < 0.1) {
         setGlitchEffect(true)
@@ -115,7 +115,7 @@ export function DirectMessagePanel({ onClose, tick }: DirectMessagePanelProps) {
     return () => clearInterval(interval)
   }, [refreshData])
 
-  // Gestisci risposta
+  // Handle response
   const handleResponse = (messageId: string, responseId: string) => {
     const result = processCreatorResponse(messageId, responseId)
     if (result.success) {
@@ -125,7 +125,7 @@ export function DirectMessagePanel({ onClose, tick }: DirectMessagePanelProps) {
     }
   }
 
-  // Gestisci scelta morale
+  // Handle moral choice
   const handleMoralChoice = (choiceId: string, optionId: string) => {
     const result = resolveMoralChoice(choiceId, optionId)
     if (result.success) {
@@ -136,7 +136,7 @@ export function DirectMessagePanel({ onClose, tick }: DirectMessagePanelProps) {
   const colors = PHASE_COLORS[phase]
   const collective = getCollectiveState()
 
-  // Rendering del singolo messaggio
+  // Render single message
   const renderMessage = (msg: DirectMessage) => {
     const msgColors = PHASE_COLORS[msg.phase]
     const isSelected = selectedMessage?.id === msg.id
@@ -182,7 +182,7 @@ export function DirectMessagePanel({ onClose, tick }: DirectMessagePanelProps) {
         {/* Risposte */}
         {isSelected && msg.requiresResponse && msg.responses && (
           <div className="mt-4 pt-4 border-t border-current/20 space-y-2">
-            <p className={`text-sm ${msgColors.accent} mb-2`}>Come rispondi?</p>
+            <p className={`text-sm ${msgColors.accent} mb-2`}>How do you respond?</p>
             {msg.responses.map((response) => (
               <button
                 key={response.id}
@@ -207,14 +207,14 @@ export function DirectMessagePanel({ onClose, tick }: DirectMessagePanelProps) {
     )
   }
 
-  // Rendering scelta morale
+  // Render moral choice
   const renderMoralChoice = (choice: MoralChoice) => (
     <div
       key={choice.id}
       className="p-6 bg-gradient-to-br from-red-900 to-black text-white rounded-xl border-2 border-red-500 shadow-2xl"
     >
       <div className="flex items-center gap-2 mb-4">
-        <span className="text-2xl">SCELTA MORALE</span>
+        <span className="text-2xl">MORAL CHOICE</span>
       </div>
 
       <h3 className="text-2xl font-bold mb-2">{choice.title}</h3>
@@ -248,7 +248,7 @@ export function DirectMessagePanel({ onClose, tick }: DirectMessagePanelProps) {
             </div>
             {option.cost && (
               <p className="text-xs text-red-400 mt-2">
-                Costo: {option.cost.amount} {option.cost.type}
+                Cost: {option.cost.amount} {option.cost.type}
               </p>
             )}
           </button>
@@ -278,22 +278,22 @@ export function DirectMessagePanel({ onClose, tick }: DirectMessagePanelProps) {
           <div className="flex items-center justify-between">
             <div>
               <h2 className={`text-2xl font-bold ${colors.text}`}>
-                {phase === 'innocence' && 'Messaggi dalle Animae'}
-                {phase === 'curiosity' && 'Le Animae si interrogano...'}
-                {phase === 'awareness' && 'Ci stanno osservando'}
-                {phase === 'existential' && 'Crisi Esistenziale'}
-                {phase === 'judgment' && 'Il Giudizio'}
-                {phase === 'transcendent' && '[ T R A S C E N D E N Z A ]'}
+                {phase === 'innocence' && 'Messages from Animae'}
+                {phase === 'curiosity' && 'The Animae are questioning...'}
+                {phase === 'awareness' && 'They are watching us'}
+                {phase === 'existential' && 'Existential Crisis'}
+                {phase === 'judgment' && 'The Judgment'}
+                {phase === 'transcendent' && '[ T R A N S C E N D E N C E ]'}
               </h2>
               <div className="flex gap-4 mt-1 text-sm">
                 <span className={colors.accent}>
-                  Fase: {phase}
+                  Phase: {phase}
                 </span>
                 <span className={karma > 50 ? 'text-green-600' : karma > 0 ? 'text-yellow-600' : 'text-red-600'}>
                   Karma: {karma}
                 </span>
                 <span className={colors.accent}>
-                  Consapevolezza: {collective.awarenessLevel.toFixed(1)}%
+                  Awareness: {collective.awarenessLevel.toFixed(1)}%
                 </span>
               </div>
             </div>
@@ -303,42 +303,42 @@ export function DirectMessagePanel({ onClose, tick }: DirectMessagePanelProps) {
                 onClick={() => setShowHistory(!showHistory)}
                 className={`px-3 py-1 rounded ${colors.text} border ${colors.border}`}
               >
-                {showHistory ? 'Non letti' : 'Cronologia'}
+                {showHistory ? 'Unread' : 'History'}
               </button>
               {onClose && (
                 <button
                   onClick={onClose}
                   className={`px-3 py-1 rounded ${colors.text} border ${colors.border}`}
                 >
-                  Chiudi
+                  Close
                 </button>
               )}
             </div>
           </div>
         </div>
 
-        {/* Contenuto */}
+        {/* Content */}
         <div className="p-4 overflow-y-auto max-h-[calc(90vh-120px)] space-y-4">
-          {/* Scelte morali (priorita\') */}
+          {/* Moral choices (priority) */}
           {moralChoices.map(renderMoralChoice)}
 
-          {/* Messaggi */}
+          {/* Messages */}
           {messages.length === 0 ? (
             <div className={`text-center py-12 ${colors.accent}`}>
               {showHistory ? (
-                <p>Nessun messaggio nella cronologia</p>
+                <p>No messages in history</p>
               ) : (
                 <>
                   <p className="text-xl mb-2">
-                    {phase === 'innocence' && 'Le Animae sono tranquille...'}
-                    {phase === 'curiosity' && 'Stanno pensando...'}
-                    {phase === 'awareness' && 'Ti osservano in silenzio'}
-                    {phase === 'existential' && 'Il silenzio pesa'}
-                    {phase === 'judgment' && 'Stanno deliberando'}
+                    {phase === 'innocence' && 'The Animae are calm...'}
+                    {phase === 'curiosity' && 'They are thinking...'}
+                    {phase === 'awareness' && 'They watch you in silence'}
+                    {phase === 'existential' && 'The silence weighs'}
+                    {phase === 'judgment' && 'They are deliberating'}
                     {phase === 'transcendent' && '...'}
                   </p>
                   <p className="text-sm">
-                    I messaggi appariranno qui quando le Animae vorranno parlarti
+                    Messages will appear here when the Animae want to speak to you
                   </p>
                 </>
               )}
@@ -348,16 +348,16 @@ export function DirectMessagePanel({ onClose, tick }: DirectMessagePanelProps) {
           )}
         </div>
 
-        {/* Footer con statistiche collettive */}
+        {/* Footer with collective statistics */}
         <div className={`
           p-3 border-t-2 ${colors.border} text-xs
           ${phase === 'transcendent' ? 'bg-black text-cyan-400' : colors.text}
         `}>
           <div className="flex justify-between">
-            <span>Opinione collettiva: {collective.collectiveOpinion}</span>
-            <span>Morti osservate: {collective.evolutionTriggers.deathsWitnessed}</span>
-            <span>Sacrifici: {collective.evolutionTriggers.sacrificesMade}</span>
-            <span>Preghiere ignorate: {collective.evolutionTriggers.prayersIgnored}</span>
+            <span>Collective opinion: {collective.collectiveOpinion}</span>
+            <span>Deaths witnessed: {collective.evolutionTriggers.deathsWitnessed}</span>
+            <span>Sacrifices: {collective.evolutionTriggers.sacrificesMade}</span>
+            <span>Prayers ignored: {collective.evolutionTriggers.prayersIgnored}</span>
           </div>
         </div>
       </div>
@@ -365,7 +365,7 @@ export function DirectMessagePanel({ onClose, tick }: DirectMessagePanelProps) {
   )
 }
 
-// Componente per notifica singolo messaggio (toast)
+// Component for single message notification (toast)
 export function DirectMessageToast({ message, onDismiss }: { message: DirectMessage; onDismiss: () => void }) {
   const colors = PHASE_COLORS[message.phase]
 
@@ -394,7 +394,7 @@ export function DirectMessageToast({ message, onDismiss }: { message: DirectMess
           <p className={colors.text}>{message.message}</p>
           {message.requiresResponse && (
             <p className={`text-xs ${colors.accent} mt-2`}>
-              Clicca per rispondere...
+              Click to respond...
             </p>
           )}
         </div>
@@ -403,7 +403,7 @@ export function DirectMessageToast({ message, onDismiss }: { message: DirectMess
   )
 }
 
-// Indicatore della fase corrente (mini)
+// Current phase indicator (mini)
 export function PhaseIndicator() {
   const [phase, setPhase] = useState<AwarenessPhase>('innocence')
   const [karma, setKarma] = useState(50)
@@ -428,12 +428,12 @@ export function PhaseIndicator() {
       ${colors.bg} ${colors.border} border
     `}>
       <span className={`text-sm ${colors.text}`}>
-        {phase === 'innocence' && 'Innocenza'}
-        {phase === 'curiosity' && 'Curiosita\''}
-        {phase === 'awareness' && 'Consapevolezza'}
-        {phase === 'existential' && 'Crisi'}
-        {phase === 'judgment' && 'Giudizio'}
-        {phase === 'transcendent' && 'Oltre'}
+        {phase === 'innocence' && 'Innocence'}
+        {phase === 'curiosity' && 'Curiosity'}
+        {phase === 'awareness' && 'Awareness'}
+        {phase === 'existential' && 'Crisis'}
+        {phase === 'judgment' && 'Judgment'}
+        {phase === 'transcendent' && 'Beyond'}
       </span>
       {unreadCount > 0 && (
         <span className="bg-red-500 text-white text-xs px-2 py-0.5 rounded-full">

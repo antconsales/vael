@@ -11,12 +11,19 @@
  * LAYERS:
  * 1. COSMIC DRONE - Il respiro dell'universo (frequenze sub-bass)
  * 2. NATURE - Vento, pioggia, fenomeni atmosferici
- * 3. CHORUS - Le voci collettive delle Animae
+ * 3. CHORUS - Le voci collettive delle Animae (pad ambient)
  * 4. EVENTS - Nascite, morti, scoperte (punteggiatura sonora)
+ * 5. VOICES - Voci EVOLUTE delle Animae (emergenti da rete NEAT!)
  *
  * L'audio non si ferma MAI - è solo mutato.
  * L'universo canta sempre, anche quando nessuno ascolta.
  */
+
+import {
+  synthesizeAnimaVoice,
+  type AnimaVoice,
+  type VocalSignals,
+} from './AnimaVocalization'
 
 // ============================================================================
 // TYPES
@@ -43,6 +50,13 @@ export interface WorldState {
     position: { x: number; y: number }
     hue: number
     generation: number
+    // Segnali neurali per voci evolute (opzionali)
+    signals?: {
+      signal1: number  // Output NEAT: pitch
+      signal2: number  // Output NEAT: duration
+      signal3: number  // Output NEAT: volume
+      signal4: number  // Output NEAT: modulation
+    }
   }>
 }
 
@@ -51,6 +65,7 @@ interface LayerGains {
   nature: GainNode
   chorus: GainNode
   events: GainNode
+  voices: GainNode  // Voci evolute delle Animae (da rete NEAT)
 }
 
 // Musical scales for harmonic coherence
@@ -195,6 +210,7 @@ export class WorldAudio {
       nature: this.ctx.createGain(),
       chorus: this.ctx.createGain(),
       events: this.ctx.createGain(),
+      voices: this.ctx.createGain(),  // Evolved Anima voices from NEAT
     }
 
     // Set initial volumes
@@ -202,6 +218,7 @@ export class WorldAudio {
     this.layers.nature.gain.value = 0.2   // Weather dependent
     this.layers.chorus.gain.value = 0.25  // Population dependent
     this.layers.events.gain.value = 0.4   // Punctuation
+    this.layers.voices.gain.value = 0.35  // Evolved voices - prominent but ambient
 
     // Connect all layers to reverb
     Object.values(this.layers).forEach(layer => {
@@ -352,47 +369,65 @@ export class WorldAudio {
 
     const now = this.ctx.currentTime
 
-    // Get scale based on cycle
+    // Get scale based on cycle - usando ottave MOLTO più basse per ambient pad
     const scale = cycle === 'night' ? SCALES.melancholic
       : cycle === 'dawn' || cycle === 'dusk' ? SCALES.ethereal
       : SCALES.peaceful
 
-    // Sample up to 8 animae for the chorus
+    // Sample up to 4 animae for the chorus (meno voci = più pulito)
     const sampledAnimae = animae
-      .filter(a => a.state === 'socializing' || a.state === 'creating' || a.state === 'exploring')
-      .slice(0, 8)
+      .filter(a => a.state === 'socializing' || a.state === 'creating' || a.state === 'dreaming')
+      .slice(0, 4)
 
     // Remove voices for animae no longer in chorus
     const activeIds = new Set(sampledAnimae.map(a => a.id))
     for (const [id, voice] of this.chorusVoices) {
       if (!activeIds.has(id)) {
-        voice.gain.gain.setTargetAtTime(0, now, 0.5)
+        // Fade out molto lento - 3 secondi
+        voice.gain.gain.setTargetAtTime(0, now, 3)
         setTimeout(() => {
           voice.osc.stop()
           voice.osc.disconnect()
           voice.gain.disconnect()
           this.chorusVoices.delete(id)
-        }, 1000)
+        }, 8000)
       }
     }
 
-    // Add or update voices
+    // Add or update voices - pad etereo, non notifiche!
     sampledAnimae.forEach((anima, index) => {
       if (!this.chorusVoices.has(anima.id)) {
-        // Create new voice
+        // Create new ambient pad voice
         const osc = this.ctx!.createOscillator()
         const gain = this.ctx!.createGain()
 
-        // Frequency based on hue and scale position
-        const scaleIndex = index % scale.length
-        const baseFreq = UNIVERSE_FREQ * 4 * scale[scaleIndex]
-        const hueOffset = (anima.hue / 360) * 20 - 10 // ±10 Hz variation
+        // LFO per vibrato organico (tremolo lento)
+        const lfo = this.ctx!.createOscillator()
+        const lfoGain = this.ctx!.createGain()
 
-        osc.type = anima.generation > 5 ? 'triangle' : 'sine'
+        // Frequenza MOLTO più bassa - sub-bass/bass range (27-80 Hz)
+        // UNIVERSE_FREQ è 54Hz, usiamo quello come base senza moltiplicare
+        const scaleIndex = index % scale.length
+        const baseFreq = UNIVERSE_FREQ * scale[scaleIndex] // 54-90 Hz range
+        const hueOffset = (anima.hue / 360) * 5 - 2.5 // ±2.5 Hz - micro variazione
+
+        // Sempre sine per suono morbido e caldo
+        osc.type = 'sine'
         osc.frequency.value = baseFreq + hueOffset
 
+        // LFO molto lento per respiro organico
+        lfo.type = 'sine'
+        lfo.frequency.value = 0.1 + Math.random() * 0.1 // 0.1-0.2 Hz (ogni 5-10 sec)
+        lfoGain.gain.value = 0.01 // Variazione volume molto sottile
+
+        lfo.connect(lfoGain)
+        lfoGain.connect(gain.gain)
+        lfo.start()
+
+        // Fade in MOLTO lento - 4 secondi per sembrare un pad che emerge
         gain.gain.value = 0
-        gain.gain.setTargetAtTime(0.05 * (anima.energy / 100), now, 0.3)
+        const targetVol = 0.02 * (anima.energy / 100) // Volume molto basso
+        gain.gain.setTargetAtTime(targetVol, now, 4)
 
         osc.connect(gain)
         gain.connect(this.layers!.chorus)
@@ -400,16 +435,17 @@ export class WorldAudio {
 
         this.chorusVoices.set(anima.id, { osc, gain })
       } else {
-        // Update existing voice
+        // Update existing voice - transizioni lentissime
         const voice = this.chorusVoices.get(anima.id)!
-        const targetGain = 0.05 * (anima.energy / 100)
-        voice.gain.gain.setTargetAtTime(targetGain, now, 0.3)
+        const targetGain = 0.02 * (anima.energy / 100)
+        voice.gain.gain.setTargetAtTime(targetGain, now, 2) // 2 sec transition
       }
     })
   }
 
   // ============================================================================
-  // LAYER 4: EVENTS
+  // LAYER 4: EVENTS - Ambient, non-intrusive sounds
+  // Tutto deve sembrare parte del paesaggio sonoro, non notifiche
   // ============================================================================
 
   playBirth(position: { x: number; y: number }) {
@@ -417,26 +453,26 @@ export class WorldAudio {
 
     const now = this.ctx.currentTime
 
-    // Ascending arpeggio - new life emerging
-    const notes = [1, 5/4, 3/2, 2] // Major chord ascending
-    notes.forEach((ratio, i) => {
-      const osc = this.ctx!.createOscillator()
-      const gain = this.ctx!.createGain()
+    // Gentle pad swell - come un respiro che nasce
+    // Frequenza molto bassa, fade lentissimo
+    const osc = this.ctx.createOscillator()
+    const gain = this.ctx.createGain()
 
-      osc.type = 'sine'
-      osc.frequency.value = 440 * ratio
+    osc.type = 'sine'
+    // Frequenza bassa (110 Hz) - caldo e profondo
+    osc.frequency.value = 110 + Math.random() * 20
 
-      const startTime = now + i * 0.1
-      gain.gain.setValueAtTime(0, startTime)
-      gain.gain.linearRampToValueAtTime(0.15, startTime + 0.05)
-      gain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.4)
+    // Fade in lento (2 sec), hold, fade out lento (3 sec)
+    gain.gain.setValueAtTime(0, now)
+    gain.gain.linearRampToValueAtTime(0.04, now + 2) // Molto soft
+    gain.gain.setValueAtTime(0.04, now + 3)
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 6)
 
-      osc.connect(gain)
-      gain.connect(this.layers!.events)
+    osc.connect(gain)
+    gain.connect(this.layers.events)
 
-      osc.start(startTime)
-      osc.stop(startTime + 0.5)
-    })
+    osc.start(now)
+    osc.stop(now + 7)
   }
 
   playDeath(position: { x: number; y: number }) {
@@ -444,15 +480,43 @@ export class WorldAudio {
 
     const now = this.ctx.currentTime
 
-    // Descending minor - farewell
+    // Soft fading drone - come un sospiro che svanisce
     const osc = this.ctx.createOscillator()
     const gain = this.ctx.createGain()
 
-    osc.type = 'triangle'
-    osc.frequency.setValueAtTime(330, now)
-    osc.frequency.exponentialRampToValueAtTime(110, now + 1.5)
+    osc.type = 'sine'
+    // Frequenza molto bassa, scende ancora più giù
+    osc.frequency.setValueAtTime(80, now)
+    osc.frequency.exponentialRampToValueAtTime(40, now + 4)
 
-    gain.gain.setValueAtTime(0.12, now)
+    // Volume molto basso, fade out lungo
+    gain.gain.setValueAtTime(0.03, now)
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 5)
+
+    osc.connect(gain)
+    gain.connect(this.layers.events)
+
+    osc.start(now)
+    osc.stop(now + 6)
+  }
+
+  playDiscovery(position: { x: number; y: number }) {
+    if (!this.ctx || !this.layers) return
+
+    const now = this.ctx.currentTime
+
+    // Subtle shimmer - appena percettibile, come un brillio lontano
+    // Frequenze più alte ma MOLTO più soft e lente
+    const osc = this.ctx.createOscillator()
+    const gain = this.ctx.createGain()
+
+    osc.type = 'sine'
+    // Frequenza media-bassa con leggera variazione
+    osc.frequency.value = 220 + Math.random() * 40
+
+    // Fade in molto lento, volume bassissimo
+    gain.gain.setValueAtTime(0, now)
+    gain.gain.linearRampToValueAtTime(0.02, now + 0.5) // Soft, 0.5s fade
     gain.gain.exponentialRampToValueAtTime(0.001, now + 2)
 
     osc.connect(gain)
@@ -462,57 +526,78 @@ export class WorldAudio {
     osc.stop(now + 2.5)
   }
 
-  playDiscovery(position: { x: number; y: number }) {
-    if (!this.ctx || !this.layers) return
-
-    const now = this.ctx.currentTime
-
-    // Two sparkle notes
-    const sparkleNotes: number[] = [660, 880]
-    sparkleNotes.forEach((freq: number, i: number) => {
-      const osc = this.ctx!.createOscillator()
-      const gain = this.ctx!.createGain()
-
-      osc.type = 'sine'
-      osc.frequency.value = freq
-
-      const start = now + i * 0.12
-      gain.gain.setValueAtTime(0, start)
-      gain.gain.linearRampToValueAtTime(0.1, start + 0.02)
-      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.3)
-
-      osc.connect(gain)
-      gain.connect(this.layers!.events)
-
-      osc.start(start)
-      osc.stop(start + 0.4)
-    })
-  }
-
   playTranscendence(position: { x: number; y: number }) {
     if (!this.ctx || !this.layers) return
 
     const now = this.ctx.currentTime
 
-    // Ethereal ascending harmonics
-    for (let i = 1; i <= 6; i++) {
-      const osc = this.ctx.createOscillator()
-      const gain = this.ctx.createGain()
+    // Evento raro - può essere più presente ma sempre ambient
+    // Accordo armonico che emerge lentamente
+    const harmonics = [1, 2, 3, 4, 5] // Serie armonica naturale
+    harmonics.forEach((harmonic, i) => {
+      const osc = this.ctx!.createOscillator()
+      const gain = this.ctx!.createGain()
 
       osc.type = 'sine'
-      osc.frequency.setValueAtTime(220 * i, now + i * 0.15)
-      osc.frequency.exponentialRampToValueAtTime(220 * i * 2, now + i * 0.15 + 2)
+      // Base frequency bassa (55 Hz = La0)
+      const baseFreq = 55 * harmonic
+      osc.frequency.value = baseFreq
 
-      gain.gain.setValueAtTime(0, now + i * 0.15)
-      gain.gain.linearRampToValueAtTime(0.08 / i, now + i * 0.15 + 0.2)
-      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.15 + 3)
+      // Staggered fade in per effetto corale
+      const startDelay = i * 0.8
+      gain.gain.setValueAtTime(0, now + startDelay)
+      gain.gain.linearRampToValueAtTime(0.03 / harmonic, now + startDelay + 2)
+      gain.gain.setValueAtTime(0.03 / harmonic, now + startDelay + 4)
+      gain.gain.exponentialRampToValueAtTime(0.001, now + startDelay + 8)
 
       osc.connect(gain)
-      gain.connect(this.layers.events)
+      gain.connect(this.layers!.events)
 
-      osc.start(now + i * 0.15)
-      osc.stop(now + i * 0.15 + 3.5)
+      osc.start(now + startDelay)
+      osc.stop(now + startDelay + 9)
+    })
+  }
+
+  // ============================================================================
+  // LAYER 5: EVOLVED VOICES - Voci che emergono dalla rete NEAT!
+  // ============================================================================
+
+  /**
+   * Processa le vocalizzazioni evolute delle Animae.
+   * I suoni NON sono programmati - emergono dalla rete neurale!
+   *
+   * @param voices Array di AnimaVoice con i segnali neurali
+   */
+  processEvolvedVoices(voices: AnimaVoice[]) {
+    if (!this.ctx || !this.layers) return
+
+    // Processa ogni voce che ha segnali abbastanza forti
+    for (const voice of voices) {
+      synthesizeAnimaVoice(this.ctx, this.layers.voices, voice)
     }
+  }
+
+  /**
+   * Fa vocalizzare una singola Anima basandosi sui suoi segnali neurali.
+   */
+  playEvolvedVoice(
+    animaId: string,
+    position: { x: number; y: number },
+    hue: number,
+    generation: number,
+    signals: VocalSignals
+  ) {
+    if (!this.ctx || !this.layers) return
+
+    const voice: AnimaVoice = {
+      animaId,
+      position,
+      hue,
+      generation,
+      signals,
+    }
+
+    synthesizeAnimaVoice(this.ctx, this.layers.voices, voice)
   }
 
   // ============================================================================
@@ -535,8 +620,21 @@ export class WorldAudio {
     // Update nature layer based on weather
     this.updateNatureForWeather(state.weatherEvents, now)
 
-    // Update chorus
+    // Update chorus (ambient pad)
     this.updateChorus(state.animae, state.cycle)
+
+    // Process evolved voices - voci che emergono dalla rete NEAT!
+    const animaeWithSignals = state.animae.filter(a => a.signals)
+    if (animaeWithSignals.length > 0) {
+      const voices: AnimaVoice[] = animaeWithSignals.map(a => ({
+        animaId: a.id,
+        position: a.position,
+        hue: a.hue,
+        generation: a.generation,
+        signals: a.signals!,
+      }))
+      this.processEvolvedVoices(voices)
+    }
 
     // Adjust layer volumes based on state
     const populationFactor = Math.min(state.population / 100, 1)

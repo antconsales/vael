@@ -121,6 +121,8 @@ export default function InteractivePage() {
         position: a.position,
         hue: a.hue,
         generation: a.generation,
+        // Segnali neurali per voci evolute (emergenti da rete NEAT)
+        signals: a.signals,
       })),
     }
 
@@ -191,9 +193,9 @@ export default function InteractivePage() {
   }
 
   return (
-    <div className="flex min-h-screen bg-[#0a0a0f]">
+    <div className="flex h-screen bg-[#0a0a0f] overflow-hidden">
       {/* Main content */}
-      <div className="flex flex-1 flex-col">
+      <div className="flex flex-1 flex-col min-h-0">
         {/* Header */}
         <header className="flex items-center justify-between border-b border-white/10 px-4 py-3">
           <div className="flex items-center gap-4">
@@ -254,8 +256,8 @@ export default function InteractivePage() {
           </div>
         </header>
 
-        {/* Canvas area */}
-        <div className="relative flex-1 p-4">
+        {/* Canvas area - fills remaining space */}
+        <div className="relative flex-1 min-h-0">
           {snapshot && (
             <>
               <WorldCanvas
@@ -268,6 +270,8 @@ export default function InteractivePage() {
                 selectedAnimaId={selectedAnima?.id || null}
                 onAnimaClick={handleAnimaClick}
                 layerVisibility={layerVisibility}
+                pseudo3DEnabled={true}
+                currentTick={stats?.tick || 0}
               />
               <MapLegend
                 activeWeather={snapshot.weather || []}

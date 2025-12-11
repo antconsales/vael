@@ -1,8 +1,8 @@
 /**
  * useWorldAudio - React hook for the eternal audio system
  *
- * L'universo canta sempre. Questo hook permette ai componenti React
- * di interagire con il sistema audio senza mai fermarlo.
+ * The universe always sings. This hook allows React components
+ * to interact with the audio system without ever stopping it.
  *
  * Usage:
  *   const { isPlaying, isMuted, volume, toggleMute, setVolume } = useWorldAudio()

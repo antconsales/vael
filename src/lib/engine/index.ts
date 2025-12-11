@@ -95,6 +95,8 @@ export {
   interpretNEATDecision,
   // Encoding inputs (nuovo sistema emergente!)
   encodeAnimaForNEAT,
+  // Sensi evoluti
+  createDefaultSenses,
   // Evoluzione
   crossover,
   mutateStructure,
@@ -115,7 +117,23 @@ export {
   type EmergentState,
   type NearbyAnimaInfo,
   type NEATDecision,
+  type EvolvedSenses,
 } from './NEATEvolution'
+
+// Sensory System - Sistema sensoriale evoluto (tatto, olfatto, feromoni)
+export {
+  SensorySystem,
+  PheromoneGrid,
+  sensorySystem,
+  getBiomeAtPosition,
+  applySensoryModifiers,
+  type Position as SensoryPosition,
+  type PheromoneType,
+  type PheromoneDeposit,
+  type PerceivableResource,
+  type NearbyAnima,
+  type BiomeType,
+} from './SensorySystem'
 
 // Tool System - Strumenti, Crafting, Artefatti
 export {
