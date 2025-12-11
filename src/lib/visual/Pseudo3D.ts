@@ -101,6 +101,14 @@ export interface Camera3D {
   perspectiveAngle: number
   /** Target di focus (per smooth follow) */
   target: Vector2D | null
+  /** Rotazione 3D tilt (gradi) - inclinazione verticale */
+  tilt?: number
+  /** Rotazione 3D orbit (gradi) - rotazione orizzontale */
+  orbit?: number
+  /** Target tilt per transizioni smooth */
+  targetTilt?: number
+  /** Target orbit per transizioni smooth */
+  targetOrbit?: number
 }
 
 /** Risultato del calcolo 3D per frame */
@@ -457,22 +465,39 @@ export function createCamera3D(
 
 /**
  * Aggiorna la camera con smooth follow.
+ * Include interpolazione per position, tilt e orbit.
  */
 export function updateCamera3D(
   camera: Camera3D,
   deltaTime: number,
   smoothness: number = 5
 ): Camera3D {
-  if (!camera.target) return camera
-
   const factor = 1 - Math.exp(-smoothness * deltaTime)
+
+  let newPosition = camera.position
+  if (camera.target) {
+    newPosition = {
+      x: camera.position.x + (camera.target.x - camera.position.x) * factor,
+      y: camera.position.y + (camera.target.y - camera.position.y) * factor,
+    }
+  }
+
+  // Interpola tilt e orbit verso i target
+  let newTilt = camera.tilt ?? 0
+  let newOrbit = camera.orbit ?? 0
+
+  if (camera.targetTilt !== undefined) {
+    newTilt = newTilt + (camera.targetTilt - newTilt) * factor * 0.5 // Più lento per rotazione
+  }
+  if (camera.targetOrbit !== undefined) {
+    newOrbit = newOrbit + (camera.targetOrbit - newOrbit) * factor * 0.5
+  }
 
   return {
     ...camera,
-    position: {
-      x: camera.position.x + (camera.target.x - camera.position.x) * factor,
-      y: camera.position.y + (camera.target.y - camera.position.y) * factor,
-    },
+    position: newPosition,
+    tilt: newTilt,
+    orbit: newOrbit,
   }
 }
 

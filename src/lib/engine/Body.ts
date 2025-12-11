@@ -395,10 +395,31 @@ export function generatePhysicsState(
     a => a.type === 'root' && a.development > 0.5
   )
 
-  // Profondità iniziale (0 = superficie)
-  let depth = 0
-  if (biome === 'air' || biome === 'canopy') depth = 1
-  if (biome === 'depths') depth = -1
+  // Profondità iniziale con variazione continua per vero 3D
+  // Range: -100 a +100 per distribuzione nello spazio Z
+  let baseDepth = 0
+
+  // Bioma influenza la "zona" di profondità
+  if (biome === 'air') baseDepth = 60 + Math.random() * 40  // 60-100 (alto in cielo)
+  else if (biome === 'canopy') baseDepth = 30 + Math.random() * 40  // 30-70 (tra alberi)
+  else if (biome === 'shallows') baseDepth = -10 + Math.random() * 30  // -10 to 20
+  else if (biome === 'water') baseDepth = -30 + Math.random() * 40  // -30 to 10
+  else if (biome === 'depths') baseDepth = -80 + Math.random() * 40  // -80 to -40 (profondo)
+  else baseDepth = -20 + Math.random() * 40  // -20 to 20 (superficie)
+
+  // Appendici modificano la profondità
+  const hasWings = body.appendages.some(a => a.type === 'wing')
+  const hasFins = body.appendages.some(a => a.type === 'fin')
+  const hasRoots = body.appendages.some(a => a.type === 'root')
+  const hasTentacles = body.appendages.some(a => a.type === 'tentacle')
+
+  if (hasWings) baseDepth += 20 + Math.random() * 30  // Vola più in alto
+  if (hasFins) baseDepth -= 15 + Math.random() * 20  // Nuota più in basso
+  if (hasRoots) baseDepth = -5 + Math.random() * 10  // Ancorato vicino al suolo
+  if (hasTentacles) baseDepth -= 10 + Math.random() * 15  // Creature abissali
+
+  // Variazione casuale individuale per evitare clustering
+  const depth = baseDepth + (Math.random() - 0.5) * 30
 
   return {
     velocity: { x: 0, y: 0 },
@@ -439,6 +460,9 @@ export function updatePhysics(
   const driftStrength = (PHYSICS as { DRIFT_STRENGTH?: number }).DRIFT_STRENGTH ?? 2.5
   totalForce.x += (Math.random() - 0.5) * driftStrength * 2
   totalForce.y += (Math.random() - 0.5) * driftStrength * 2 // Movimento uniforme
+
+  // Drift anche in profondità Z per vero movimento 3D
+  const depthDrift = (Math.random() - 0.5) * driftStrength * 0.5
 
   // Galleggiamento (opposta alla gravità)
   if (biome === 'water' || biome === 'shallows' || biome === 'depths') {
@@ -481,10 +505,14 @@ export function updatePhysics(
     velocity.y *= scale
   }
 
+  // Aggiorna depth con drift Z (con limiti per evitare che vadano troppo lontano)
+  const newDepth = Math.max(-100, Math.min(100, physics.depth + depthDrift))
+
   return {
     ...physics,
     velocity,
     acceleration,
+    depth: newDepth,
   }
 }
 

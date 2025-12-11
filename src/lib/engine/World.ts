@@ -521,13 +521,14 @@ export async function tick(world: WorldType): Promise<{ world: WorldType; events
       }
       let newX = anima.position.x + minimalPhysics.velocity.x
       let newY = anima.position.y + minimalPhysics.velocity.y
-      // Wrap-around
-      const worldWidth = bounds.maxX - bounds.minX
-      const worldHeight = bounds.maxY - bounds.minY
-      if (newX < bounds.minX) newX = bounds.maxX - (bounds.minX - newX) % worldWidth
-      else if (newX > bounds.maxX) newX = bounds.minX + (newX - bounds.maxX) % worldWidth
-      if (newY < bounds.minY) newY = bounds.maxY - (bounds.minY - newY) % worldHeight
-      else if (newY > bounds.maxY) newY = bounds.minY + (newY - bounds.maxY) % worldHeight
+      // INFINITE UNIVERSE: No wrapping within normal bounds
+      // Animae can explore freely, bounds will expand to follow them
+      // Only apply soft boundary at extreme distances to prevent infinite drift
+      const UNIVERSE_LIMIT = 500 // Soft limit for extreme exploration
+      if (newX < -UNIVERSE_LIMIT) newX = -UNIVERSE_LIMIT
+      else if (newX > UNIVERSE_LIMIT) newX = UNIVERSE_LIMIT
+      if (newY < -UNIVERSE_LIMIT) newY = -UNIVERSE_LIMIT
+      else if (newY > UNIVERSE_LIMIT) newY = UNIVERSE_LIMIT
 
       animae[i] = {
         ...anima,
@@ -579,20 +580,18 @@ export async function tick(world: WorldType): Promise<{ world: WorldType; events
       [weatherForce, resourceForce]
     )
 
-    // Applica velocità alla posizione - MONDO TOROIDALE (wrap-around)
-    // Quando escono da un lato, rientrano dall'altro!
-    const worldWidth = bounds.maxX - bounds.minX
-    const worldHeight = bounds.maxY - bounds.minY
+    // Apply velocity to position - INFINITE UNIVERSE
+    // Animae can explore freely beyond initial bounds
     let newX = updatedAnima.position.x + newPhysics.velocity.x
     let newY = updatedAnima.position.y + newPhysics.velocity.y
 
-    // Wrap-around orizzontale
-    if (newX < bounds.minX) newX = bounds.maxX - (bounds.minX - newX) % worldWidth
-    else if (newX > bounds.maxX) newX = bounds.minX + (newX - bounds.maxX) % worldWidth
-
-    // Wrap-around verticale
-    if (newY < bounds.minY) newY = bounds.maxY - (bounds.minY - newY) % worldHeight
-    else if (newY > bounds.maxY) newY = bounds.minY + (newY - bounds.maxY) % worldHeight
+    // INFINITE UNIVERSE: Only apply soft limits at extreme distances
+    // This prevents infinite drift while allowing free exploration
+    const UNIVERSE_LIMIT = 500
+    if (newX < -UNIVERSE_LIMIT) newX = -UNIVERSE_LIMIT
+    else if (newX > UNIVERSE_LIMIT) newX = UNIVERSE_LIMIT
+    if (newY < -UNIVERSE_LIMIT) newY = -UNIVERSE_LIMIT
+    else if (newY > UNIVERSE_LIMIT) newY = UNIVERSE_LIMIT
 
     const newPosition = { x: newX, y: newY }
 
@@ -855,6 +854,10 @@ export async function tick(world: WorldType): Promise<{ world: WorldType; events
       islandId: expansionResult.newIsland.id,
     }))
   }
+
+  // 6.1 INFINITE UNIVERSE: Expand bounds based on Anima exploration
+  // The universe grows dynamically as Animae venture beyond current limits
+  bounds = expandBoundsForExploration(bounds, animae)
 
   // 7. Soft reset se popolazione troppo bassa
   if (animae.length < WORLD.MIN_POPULATION && randomChance(WORLD.SOFT_RESET_CHANCE)) {
@@ -2045,6 +2048,48 @@ function updateBounds(islands: Island[]): { minX: number; minY: number; maxX: nu
   }
 
   return { minX, minY, maxX, maxY }
+}
+
+/**
+ * Expands bounds dynamically based on Anima exploration.
+ * The universe grows as Animae venture towards the edges.
+ * Adds padding around explored areas for a sense of infinite space.
+ */
+function expandBoundsForExploration(
+  currentBounds: { minX: number; minY: number; maxX: number; maxY: number },
+  animae: AnimaType[]
+): { minX: number; minY: number; maxX: number; maxY: number } {
+  // Only consider living Animae
+  const livingAnimae = animae.filter(a => a.transcendedAtTick === null)
+  if (livingAnimae.length === 0) return currentBounds
+
+  // Find the extremes of Anima positions
+  let exploredMinX = Infinity
+  let exploredMinY = Infinity
+  let exploredMaxX = -Infinity
+  let exploredMaxY = -Infinity
+
+  for (const anima of livingAnimae) {
+    exploredMinX = Math.min(exploredMinX, anima.position.x)
+    exploredMinY = Math.min(exploredMinY, anima.position.y)
+    exploredMaxX = Math.max(exploredMaxX, anima.position.x)
+    exploredMaxY = Math.max(exploredMaxY, anima.position.y)
+  }
+
+  // Add exploration padding (the universe extends beyond where Animae have been)
+  const EXPLORATION_PADDING = 10
+  exploredMinX -= EXPLORATION_PADDING
+  exploredMinY -= EXPLORATION_PADDING
+  exploredMaxX += EXPLORATION_PADDING
+  exploredMaxY += EXPLORATION_PADDING
+
+  // Expand bounds to include explored areas
+  return {
+    minX: Math.min(currentBounds.minX, exploredMinX),
+    minY: Math.min(currentBounds.minY, exploredMinY),
+    maxX: Math.max(currentBounds.maxX, exploredMaxX),
+    maxY: Math.max(currentBounds.maxY, exploredMaxY),
+  }
 }
 
 // ============================================================================

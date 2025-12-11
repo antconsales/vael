@@ -79,11 +79,92 @@ const DENSITY_GRID_SIZE = 8 // Dimensione celle griglia densità
 const DENSITY_DECAY = 0.98 // Quanto velocemente decade la densità (più vicino a 1 = più lento)
 const CLUSTER_THRESHOLD = 0.3 // Soglia per considerare un'area un cluster
 
-// Camera / Zoom constants
-const MIN_ZOOM = 0.5
+// Camera / Zoom constants - INFINITE UNIVERSE
+// Lower MIN_ZOOM allows viewing more of the cosmos
+const MIN_ZOOM = 0.15
 const MAX_ZOOM = 8
 const ZOOM_SPEED = 0.001
 const PAN_SPEED = 1
+
+// 3D Rotation constants
+const MAX_TILT = 60      // Max rotation on X axis (pitch) in degrees
+const MAX_ORBIT = 45     // Max rotation on Y axis (yaw) in degrees
+const ROTATION_SPEED = 0.3  // Sensitivity of rotation
+const ROTATION_LERP = 0.03  // Smoothness of rotation transitions (più basso = più fluido)
+const CAMERA_DISTANCE = 150 // Virtual camera distance for perspective
+
+// ============================================================================
+// TRUE 3D PROJECTION
+// ============================================================================
+
+interface Point3D {
+  x: number
+  y: number
+  z: number
+}
+
+interface ProjectedPoint {
+  x: number
+  y: number
+  scale: number  // Scale factor based on distance
+  visible: boolean  // Whether point is in front of camera
+}
+
+/**
+ * Projects a 3D point to 2D screen coordinates based on camera rotation.
+ * Uses proper perspective projection with tilt (X rotation) and orbit (Y rotation).
+ */
+function project3D(
+  worldX: number,
+  worldY: number,
+  worldZ: number,
+  tiltDeg: number,
+  orbitDeg: number,
+  centerX: number,
+  centerY: number,
+  screenScale: number = 1
+): ProjectedPoint {
+  // Convert degrees to radians
+  const tiltRad = (tiltDeg * Math.PI) / 180
+  const orbitRad = (orbitDeg * Math.PI) / 180
+
+  // Translate point relative to center (world coordinates)
+  let x = (worldX - centerX) * screenScale
+  let y = (worldY - centerY) * screenScale
+  let z = worldZ * screenScale * 0.5 // Scale Z for visual depth
+
+  // Rotate around Y axis (orbit/yaw)
+  const cosOrbit = Math.cos(orbitRad)
+  const sinOrbit = Math.sin(orbitRad)
+  const x1 = x * cosOrbit - z * sinOrbit
+  const z1 = x * sinOrbit + z * cosOrbit
+
+  // Rotate around X axis (tilt/pitch)
+  const cosTilt = Math.cos(tiltRad)
+  const sinTilt = Math.sin(tiltRad)
+  const y1 = y * cosTilt - z1 * sinTilt
+  const z2 = y * sinTilt + z1 * cosTilt
+
+  // Perspective projection
+  const perspectiveDistance = CAMERA_DISTANCE * screenScale
+  const distance = perspectiveDistance + z2
+  const visible = distance > 10
+
+  if (!visible) {
+    return { x: 0, y: 0, scale: 0, visible: false }
+  }
+
+  const scale = perspectiveDistance / distance
+  const projectedX = centerX * screenScale + x1 * scale
+  const projectedY = centerY * screenScale + y1 * scale
+
+  return {
+    x: projectedX,
+    y: projectedY,
+    scale: Math.max(0.2, Math.min(2.5, scale)), // Clamp scale
+    visible: true,
+  }
+}
 
 // ============================================================================
 // INTERPOLATION STATE
@@ -276,12 +357,25 @@ export default function WorldCanvas({
   const [panX, setPanX] = useState(0)
   const [panY, setPanY] = useState(0)
 
+  // 3D Rotation state (degrees)
+  const [tilt, setTilt] = useState(0)   // X-axis rotation (pitch - look up/down)
+  const [orbit, setOrbit] = useState(0) // Y-axis rotation (yaw - look left/right)
+
+  // Smooth rotation targets (for lerp)
+  const [targetTilt, setTargetTilt] = useState(0)
+  const [targetOrbit, setTargetOrbit] = useState(0)
+
   // Camera ref for animation loop access
-  const cameraRef = useRef({ zoom: 1, panX: 0, panY: 0 })
+  const cameraRef = useRef({ zoom: 1, panX: 0, panY: 0, tilt: 0, orbit: 0 })
 
   // Drag state for panning
   const isDraggingRef = useRef(false)
   const lastMousePosRef = useRef({ x: 0, y: 0 })
+
+  // 3D Rotation state
+  const isRotatingRef = useRef(false)  // True when user is rotating (shift+drag or right-click)
+  const lastTouchDistRef = useRef(0)   // For pinch-to-zoom
+  const lastTouchAngleRef = useRef(0)  // For two-finger rotation
 
   // Calcola dimensioni mondo dinamiche dai bounds
   const worldDimensions = useMemo(() => {
@@ -360,8 +454,18 @@ export default function WorldCanvas({
 
   // Sync camera ref with state for animation loop access
   useEffect(() => {
-    cameraRef.current = { zoom, panX, panY }
-  }, [zoom, panX, panY])
+    cameraRef.current = { zoom, panX, panY, tilt, orbit }
+  }, [zoom, panX, panY, tilt, orbit])
+
+  // Smooth rotation interpolation (lerp towards target)
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setTilt(current => current + (targetTilt - current) * ROTATION_LERP)
+      setOrbit(current => current + (targetOrbit - current) * ROTATION_LERP)
+    }, 16) // ~60fps
+
+    return () => clearInterval(interval)
+  }, [targetTilt, targetOrbit])
 
   // Smart Camera AI - CINEMATOGRAFICA DINAMICA
   useEffect(() => {
@@ -495,6 +599,34 @@ export default function WorldCanvas({
     setPanY(current => current + (targetPanY - current) * lerpSpeed)
     setZoom(current => current + (targetZoom - current) * lerpSpeed)
 
+    // 3D ROTATION CINEMATICS
+    // Camera rotates subtly to create cinematic depth
+    let targetCinematicTilt = 0
+    let targetCinematicOrbit = 0
+
+    if (topScore > 70) {
+      // DRAMATIC EVENT: Slight upward tilt for gravitas
+      // Oscillazioni più lente e sottili per evitare movimenti a scatti
+      targetCinematicTilt = -6 + Math.sin(currentTick * 0.003) * 2
+      targetCinematicOrbit = Math.sin(currentTick * 0.002) * 3
+    } else if (topScore > 40) {
+      // INTERESTING EVENT: Subtle side angle
+      targetCinematicTilt = -4 + Math.sin(currentTick * 0.004) * 2
+      targetCinematicOrbit = Math.cos(currentTick * 0.003) * 4
+    } else if (population > 20 && spread > 10) {
+      // WIDE SHOT: Very slow sweeping orbit movement (documentario)
+      targetCinematicTilt = 12 + Math.sin(currentTick * 0.001) * 3 // Top-down angle
+      targetCinematicOrbit = Math.sin(currentTick * 0.0008) * 10   // Molto lento
+    } else {
+      // EXPLORATION: Gentle floating movement
+      targetCinematicTilt = 4 + Math.sin(currentTick * 0.002) * 3
+      targetCinematicOrbit = Math.sin(currentTick * 0.0015) * 5
+    }
+
+    // Apply cinematic rotation (smooth lerp)
+    setTargetTilt(targetCinematicTilt)
+    setTargetOrbit(targetCinematicOrbit)
+
   }, [smartCameraEnabled, animae, selectedAnimaId, currentTick])
 
   // Trova l'anima sotto il cursore (considering camera transform)
@@ -559,15 +691,25 @@ export default function WorldCanvas({
     setZoom(z => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z * (1 + delta))))
   }, [])
 
-  // Handle mouse down for panning
+  // Handle mouse down for panning and rotation
   const handleMouseDown = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
+    // Right-click or Shift+Left-click = rotation mode
+    if (e.button === 2 || (e.button === 0 && e.shiftKey)) {
+      isRotatingRef.current = true
+      isDraggingRef.current = false
+      lastMousePosRef.current = { x: e.clientX, y: e.clientY }
+      e.preventDefault()
+      return
+    }
+
     // Only pan with left mouse button or middle button
     if (e.button !== 0 && e.button !== 1) return
+    isRotatingRef.current = false
     isDraggingRef.current = false // Will be set to true on first move
     lastMousePosRef.current = { x: e.clientX, y: e.clientY }
   }, [])
 
-  // Handle mouse move for panning
+  // Handle mouse move for panning and rotation
   const handleMouseMove = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
     if (e.buttons === 0) return // No button pressed
 
@@ -581,28 +723,64 @@ export default function WorldCanvas({
 
     lastMousePosRef.current = { x: e.clientX, y: e.clientY }
 
+    // ROTATION MODE: right-click drag or shift+drag
+    if (isRotatingRef.current) {
+      // Horizontal movement = orbit (Y-axis rotation)
+      // Vertical movement = tilt (X-axis rotation)
+      setTargetOrbit(current => {
+        const newOrbit = current + dx * ROTATION_SPEED
+        return Math.max(-MAX_ORBIT, Math.min(MAX_ORBIT, newOrbit))
+      })
+      setTargetTilt(current => {
+        const newTilt = current + dy * ROTATION_SPEED
+        return Math.max(-MAX_TILT, Math.min(MAX_TILT, newTilt))
+      })
+      return
+    }
+
+    // PANNING MODE: normal drag
     setPanX(x => x + dx * PAN_SPEED)
     setPanY(y => y + dy * PAN_SPEED)
   }, [])
 
   // Handle mouse up
   const handleMouseUp = useCallback(() => {
-    // Reset dragging state after a short delay to allow click handler to check it
+    // Reset dragging and rotation state after a short delay to allow click handler to check it
     setTimeout(() => {
       isDraggingRef.current = false
+      isRotatingRef.current = false
     }, 10)
   }, [])
 
   // Handle touch events for mobile
   const handleTouchStart = useCallback((e: React.TouchEvent<HTMLCanvasElement>) => {
     if (e.touches.length === 1) {
+      // Single finger = pan
       isDraggingRef.current = false
+      isRotatingRef.current = false
       lastMousePosRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY }
+    } else if (e.touches.length === 2) {
+      // Two fingers = rotation + zoom
+      isRotatingRef.current = true
+      const touch1 = e.touches[0]
+      const touch2 = e.touches[1]
+      // Calculate initial distance for pinch-to-zoom
+      const dx = touch2.clientX - touch1.clientX
+      const dy = touch2.clientY - touch1.clientY
+      lastTouchDistRef.current = Math.sqrt(dx * dx + dy * dy)
+      // Calculate initial angle for rotation
+      lastTouchAngleRef.current = Math.atan2(dy, dx) * (180 / Math.PI)
+      // Center point for tracking
+      lastMousePosRef.current = {
+        x: (touch1.clientX + touch2.clientX) / 2,
+        y: (touch1.clientY + touch2.clientY) / 2,
+      }
     }
   }, [])
 
   const handleTouchMove = useCallback((e: React.TouchEvent<HTMLCanvasElement>) => {
     if (e.touches.length === 1) {
+      // Single finger = pan
       const dx = e.touches[0].clientX - lastMousePosRef.current.x
       const dy = e.touches[0].clientY - lastMousePosRef.current.y
 
@@ -614,8 +792,53 @@ export default function WorldCanvas({
 
       setPanX(x => x + dx * PAN_SPEED)
       setPanY(y => y + dy * PAN_SPEED)
+    } else if (e.touches.length === 2) {
+      // Two fingers = rotation + zoom
+      const touch1 = e.touches[0]
+      const touch2 = e.touches[1]
+
+      // Calculate current distance for pinch-to-zoom
+      const dx = touch2.clientX - touch1.clientX
+      const dy = touch2.clientY - touch1.clientY
+      const currentDist = Math.sqrt(dx * dx + dy * dy)
+
+      // Calculate current angle for rotation
+      const currentAngle = Math.atan2(dy, dx) * (180 / Math.PI)
+
+      // PINCH TO ZOOM
+      if (lastTouchDistRef.current > 0) {
+        const zoomDelta = (currentDist - lastTouchDistRef.current) * 0.01
+        setZoom(z => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z * (1 + zoomDelta))))
+      }
+
+      // TWO-FINGER ROTATION (orbit around Y-axis)
+      const angleDelta = currentAngle - lastTouchAngleRef.current
+      // Handle angle wrapping
+      let normalizedAngle = angleDelta
+      if (normalizedAngle > 180) normalizedAngle -= 360
+      if (normalizedAngle < -180) normalizedAngle += 360
+
+      setTargetOrbit(current => {
+        const newOrbit = current + normalizedAngle * 0.5
+        return Math.max(-MAX_ORBIT, Math.min(MAX_ORBIT, newOrbit))
+      })
+
+      // TWO-FINGER VERTICAL SWIPE (tilt on X-axis)
+      const centerY = (touch1.clientY + touch2.clientY) / 2
+      const dyCenter = centerY - lastMousePosRef.current.y
+      setTargetTilt(current => {
+        const newTilt = current + dyCenter * ROTATION_SPEED * 0.5
+        return Math.max(-MAX_TILT, Math.min(MAX_TILT, newTilt))
+      })
+
+      // Update refs
+      lastTouchDistRef.current = currentDist
+      lastTouchAngleRef.current = currentAngle
+      lastMousePosRef.current = {
+        x: (touch1.clientX + touch2.clientX) / 2,
+        y: (touch1.clientY + touch2.clientY) / 2,
+      }
     }
-    // TODO: Pinch to zoom with 2 fingers
   }, [])
 
   // Aggiorna griglia densità con le posizioni attuali delle Animae
@@ -766,14 +989,99 @@ export default function WorldCanvas({
     ctx.fillStyle = '#0a0a0f'
     ctx.fillRect(0, 0, width, height)
 
-    // Apply camera transformation (zoom and pan)
+    // Get camera for parallax calculations
     const cam = cameraRef.current
+
+    // ==========================================
+    // 3D STARFIELD - Stars at different Z depths respond to camera rotation
+    // ==========================================
+
+    const screenCenterX = width / 2
+    const screenCenterY = height / 2
+
+    // Layer 1: Very distant stars (Z = -200, minimal parallax)
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.4)'
+    for (let i = 0; i < 150; i++) {
+      const hash = (i * 16807 + 12345) % 100000
+      const baseX = (hash % 1000) / 1000 * width
+      const baseY = Math.floor(hash / 1000) / 100 * height
+      const starZ = -200 - (hash % 100) // Very far back
+
+      // Project star with 3D rotation
+      const projected = project3D(baseX, baseY, starZ, cam.tilt, cam.orbit, screenCenterX, screenCenterY, 1)
+      if (!projected.visible) continue
+
+      const starSize = (0.3 + (hash % 50) / 100) * projected.scale
+      const twinkle = Math.sin(time * 0.05 + hash * 0.01) * 0.3 + 0.7
+      ctx.globalAlpha = (0.15 + twinkle * 0.25) * Math.min(1, projected.scale)
+      ctx.beginPath()
+      ctx.arc(projected.x, projected.y, Math.max(0.2, starSize), 0, Math.PI * 2)
+      ctx.fill()
+    }
+
+    // Layer 2: Medium distance stars (Z = -100, moderate parallax)
+    ctx.fillStyle = 'rgba(200, 220, 255, 0.6)'
+    for (let i = 0; i < 50; i++) {
+      const hash = (i * 48271 + 7777) % 100000
+      const baseX = (hash % 1000) / 1000 * width
+      const baseY = Math.floor(hash / 1000) / 100 * height
+      const starZ = -100 - (hash % 50) // Medium distance
+
+      const projected = project3D(baseX, baseY, starZ, cam.tilt, cam.orbit, screenCenterX, screenCenterY, 1)
+      if (!projected.visible) continue
+
+      const starSize = (0.8 + (hash % 80) / 100) * projected.scale
+      const twinkle = Math.sin(time * 0.08 + hash * 0.02) * 0.4 + 0.6
+      ctx.globalAlpha = (0.2 + twinkle * 0.4) * Math.min(1, projected.scale)
+      ctx.beginPath()
+      ctx.arc(projected.x, projected.y, Math.max(0.3, starSize), 0, Math.PI * 2)
+      ctx.fill()
+    }
+
+    // Layer 3: Closer stars (Z = -50, strong parallax)
+    ctx.fillStyle = 'rgba(255, 240, 220, 0.5)'
+    for (let i = 0; i < 40; i++) {
+      const hash = (i * 69621 + 31337) % 100000
+      const baseX = (hash % 1000) / 1000 * width
+      const baseY = Math.floor(hash / 1000) / 100 * height
+      const starZ = -50 - (hash % 30) // Closer
+
+      const projected = project3D(baseX, baseY, starZ, cam.tilt, cam.orbit, screenCenterX, screenCenterY, 1)
+      if (!projected.visible) continue
+
+      const starSize = (0.5 + (hash % 70) / 100) * projected.scale
+      const twinkle = Math.sin(time * 0.06 + hash * 0.015) * 0.3 + 0.7
+      ctx.globalAlpha = (0.1 + twinkle * 0.3) * Math.min(1, projected.scale)
+      ctx.beginPath()
+      ctx.arc(projected.x, projected.y, Math.max(0.3, starSize), 0, Math.PI * 2)
+      ctx.fill()
+    }
+
+    // Cosmic dust nebula (rendered with slight rotation offset)
+    const nebulaOffsetX = Math.sin(cam.orbit * Math.PI / 180) * 50
+    const nebulaOffsetY = Math.sin(cam.tilt * Math.PI / 180) * 30
+    const nebulaGradient = ctx.createRadialGradient(
+      width * 0.3 + nebulaOffsetX, height * 0.4 + nebulaOffsetY, 0,
+      width * 0.3 + nebulaOffsetX, height * 0.4 + nebulaOffsetY, width * 0.5
+    )
+    nebulaGradient.addColorStop(0, 'rgba(100, 50, 150, 0.03)')
+    nebulaGradient.addColorStop(0.5, 'rgba(50, 100, 150, 0.02)')
+    nebulaGradient.addColorStop(1, 'rgba(0, 0, 0, 0)')
+    ctx.globalAlpha = 0.5 + Math.sin(time * 0.01) * 0.2
+    ctx.fillStyle = nebulaGradient
+    ctx.fillRect(0, 0, width, height)
+
+    ctx.globalAlpha = 1
+
+    // ==========================================
+    // CAMERA TRANSFORMATION (world space begins)
+    // ==========================================
     ctx.save()
     ctx.translate(width / 2, height / 2)
     ctx.scale(cam.zoom, cam.zoom)
     ctx.translate(-width / 2 + cam.panX, -height / 2 + cam.panY)
 
-    // Usa dimensioni mondo dinamiche per zoom progressivo
+    // Use dynamic world dimensions for progressive zoom
     const worldW = worldDimensions.width
     const worldH = worldDimensions.height
     const scaleX = width / worldW
@@ -786,26 +1094,9 @@ export default function WorldCanvas({
       }
     }
 
-    // UNIVERSO INFINITO: Niente griglia, solo spazio cosmico
-    // Al posto della griglia, disegniamo stelle lontane per dare profondità
+    // Grid size for reference (used by other systems)
     const cellWidth = width / worldW
     const cellHeight = height / worldH
-
-    // Stelle distanti (procedurali basate su posizione camera)
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.15)'
-    const starSeed = Math.floor(cam.panX * 0.1) + Math.floor(cam.panY * 0.1) * 1000
-    for (let i = 0; i < 50; i++) {
-      const hash = (starSeed + i * 12345) % 100000
-      const starX = (hash % 1000) / 1000 * width
-      const starY = ((hash / 1000) % 1000) / 1000 * height
-      const starSize = 0.5 + (hash % 100) / 100 * 1.5
-      const twinkle = Math.sin(time * 0.1 + hash) * 0.5 + 0.5
-      ctx.globalAlpha = 0.1 + twinkle * 0.2
-      ctx.beginPath()
-      ctx.arc(starX, starY, starSize, 0, Math.PI * 2)
-      ctx.fill()
-    }
-    ctx.globalAlpha = 1
 
     // ==========================================
     // ENVIRONMENT EFFECTS LAYER
@@ -850,16 +1141,17 @@ export default function WorldCanvas({
       )
 
       if (isVisible) {
-        drawResource(ctx, resource, scaleX, scaleY, time, worldDimensions.offsetX, worldDimensions.offsetY, category)
+        drawResource(ctx, resource, scaleX, scaleY, time, worldDimensions.offsetX, worldDimensions.offsetY, category, cam.tilt, cam.orbit, width, height)
       }
     }
 
     // ==========================================
     // WEATHER EFFECTS LAYER (Atmospheric)
+    // Ora con proiezione 3D per sincronizzarsi con il resto del mondo
     // ==========================================
     if (layerVisibility.weather) {
       for (const weatherEvent of weather) {
-        drawWeatherEffect(ctx, weatherEvent, scaleX, scaleY, time, worldDimensions.offsetX, worldDimensions.offsetY)
+        drawWeatherEffect(ctx, weatherEvent, scaleX, scaleY, time, worldDimensions.offsetX, worldDimensions.offsetY, cam.tilt, cam.orbit, width, height)
       }
     }
 
@@ -944,7 +1236,7 @@ export default function WorldCanvas({
         visualSignaturesRef.current.set(interpolated.id, signature)
       }
 
-      drawEnhancedAnima(ctx, interpolated, signature, width, height, time, selectedAnimaId === interpolated.id)
+      drawEnhancedAnima(ctx, interpolated, signature, width, height, time, selectedAnimaId === interpolated.id, cam.tilt, cam.orbit)
     }
     } // end if layerVisibility.animae
 
@@ -1005,6 +1297,41 @@ export default function WorldCanvas({
     return () => window.removeEventListener('resize', handleResize)
   }, [])
 
+  // Handle context menu (disable for right-click rotation)
+  const handleContextMenu = useCallback((e: React.MouseEvent) => {
+    e.preventDefault()
+  }, [])
+
+  // Keyboard shortcuts for 3D navigation
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // R = Reset rotation to center
+      if (e.key === 'r' || e.key === 'R') {
+        setTargetTilt(0)
+        setTargetOrbit(0)
+      }
+      // Arrow keys for rotation (when not in input field)
+      if (document.activeElement?.tagName !== 'INPUT' && document.activeElement?.tagName !== 'TEXTAREA') {
+        if (e.key === 'ArrowUp') {
+          setTargetTilt(current => Math.max(-MAX_TILT, current - 5))
+          e.preventDefault()
+        } else if (e.key === 'ArrowDown') {
+          setTargetTilt(current => Math.min(MAX_TILT, current + 5))
+          e.preventDefault()
+        } else if (e.key === 'ArrowLeft') {
+          setTargetOrbit(current => Math.max(-MAX_ORBIT, current - 5))
+          e.preventDefault()
+        } else if (e.key === 'ArrowRight') {
+          setTargetOrbit(current => Math.min(MAX_ORBIT, current + 5))
+          e.preventDefault()
+        }
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [])
+
   return (
     <canvas
       ref={canvasRef}
@@ -1017,8 +1344,12 @@ export default function WorldCanvas({
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleMouseUp}
+      onContextMenu={handleContextMenu}
       className="w-full h-full cursor-grab active:cursor-grabbing"
-      style={{ imageRendering: 'pixelated', touchAction: 'none' }}
+      style={{
+        imageRendering: 'pixelated',
+        touchAction: 'none',
+      }}
     />
   )
 }
@@ -1902,13 +2233,35 @@ function drawEnhancedAnima(
   canvasWidth: number,
   canvasHeight: number,
   time: number,
-  isSelected: boolean
+  isSelected: boolean,
+  tilt: number = 0,
+  orbit: number = 0
 ) {
   const scaleX = canvasWidth / WORLD_WIDTH
   const scaleY = canvasHeight / WORLD_HEIGHT
 
-  const x = anima.displayX * scaleX
-  const y = anima.displayY * scaleY
+  // Get base position
+  const baseX = anima.displayX * scaleX
+  const baseY = anima.displayY * scaleY
+
+  // Apply 3D projection based on Anima's depth
+  // Depth now ranges from -100 (deep underground) to +100 (high in sky)
+  // Each Anima has unique depth based on biome, appendages, and random variation
+  const animalDepth = anima.depth ?? 0
+
+  const projected = project3D(
+    baseX, baseY, animalDepth,
+    tilt, orbit,
+    canvasWidth / 2, canvasHeight / 2,
+    1
+  )
+
+  // Skip if not visible (behind camera)
+  if (!projected.visible) return
+
+  const x = projected.x
+  const y = projected.y
+  const depthScale = projected.scale // Use projection scale for size
 
   const morph = anima.morphology || {
     shapeType: 'circle',
@@ -1922,7 +2275,8 @@ function drawEnhancedAnima(
   }
 
   // Animae devono essere BEN VISIBILI - sono il centro del mondo!
-  const baseRadius = (4 + anima.size * 2.5) * Math.min(scaleX, scaleY) / 6
+  // Apply 3D depth scaling to size
+  const baseRadius = (4 + anima.size * 2.5) * Math.min(scaleX, scaleY) / 6 * depthScale
 
   // Calculate pulse from VisualSignature
   const pulseValue = calculatePulseValue(signature.pulse, time)
@@ -1933,6 +2287,50 @@ function drawEnhancedAnima(
   // Colors from signature
   const baseColor = signature.baseColor
   const accentColor = signature.accentColor
+
+  // ========================================
+  // SHADOW LAYER (3D depth indicator)
+  // ========================================
+  // L'ombra mostra quanto in alto/basso è l'Anima
+  // Depth positivo = alta nel cielo (ombra più lontana e piccola)
+  // Depth negativo = nelle profondità (ombra vicina e grande)
+  const shadowEnabled = Math.abs(tilt) > 2 || Math.abs(orbit) > 2 // Solo se c'è rotazione 3D
+
+  if (shadowEnabled) {
+    // Calcola offset dell'ombra basato su depth e angolo camera
+    const depthNormalized = animalDepth / 100 // -1 to 1
+    const shadowOffsetBase = 15 + depthNormalized * 25 // Più alta = ombra più distante
+
+    // Direzione ombra basata sulla rotazione camera (luce dall'alto-sinistra)
+    const lightAngle = Math.PI * 0.75 - (orbit * Math.PI / 180) * 0.3
+    const shadowOffsetX = Math.cos(lightAngle) * shadowOffsetBase * Math.abs(Math.sin(tilt * Math.PI / 180))
+    const shadowOffsetY = Math.abs(shadowOffsetBase) * (0.5 + Math.abs(Math.sin(tilt * Math.PI / 180)) * 0.5)
+
+    // Dimensione ombra: più alta l'Anima, più piccola e sfumata l'ombra
+    const shadowScale = Math.max(0.3, 1 - depthNormalized * 0.5)
+    const shadowRadius = radius * shadowScale * 1.2
+    const shadowOpacity = Math.max(0.05, 0.25 - depthNormalized * 0.15)
+
+    // Posizione ombra sul "pavimento"
+    const shadowX = x + shadowOffsetX
+    const shadowY = y + shadowOffsetY
+
+    // Disegna ombra come ellisse sfumata
+    ctx.save()
+    ctx.translate(shadowX, shadowY)
+    ctx.scale(1, 0.4) // Schiaccia verticalmente per effetto prospettiva
+
+    const shadowGradient = ctx.createRadialGradient(0, 0, 0, 0, 0, shadowRadius * 1.5)
+    shadowGradient.addColorStop(0, `rgba(0, 0, 0, ${shadowOpacity})`)
+    shadowGradient.addColorStop(0.5, `rgba(0, 0, 0, ${shadowOpacity * 0.5})`)
+    shadowGradient.addColorStop(1, 'rgba(0, 0, 0, 0)')
+
+    ctx.beginPath()
+    ctx.arc(0, 0, shadowRadius * 1.5, 0, Math.PI * 2)
+    ctx.fillStyle = shadowGradient
+    ctx.fill()
+    ctx.restore()
+  }
 
   // ========================================
   // AURA LAYER (if present)
@@ -2784,10 +3182,45 @@ function drawResource(
   time: number,
   offsetX: number,
   offsetY: number,
-  category: 'organic' | 'inorganic' | 'alien' = 'organic'
+  category: 'organic' | 'inorganic' | 'alien' = 'organic',
+  tilt: number = 0,
+  orbit: number = 0,
+  canvasWidth: number = 0,
+  canvasHeight: number = 0
 ) {
-  const x = (resource.position.x - offsetX) * scaleX
-  const y = (resource.position.y - offsetY) * scaleY
+  // Calcola posizione base
+  const baseX = (resource.position.x - offsetX) * scaleX
+  const baseY = (resource.position.y - offsetY) * scaleY
+
+  // Le risorse hanno profondità basata sul tipo:
+  // Organic: sulla superficie (depth ~ 0)
+  // Inorganic: leggermente sotto (-10 to 10)
+  // Alien: variabile e strano (-50 to 50)
+  let resourceDepth = resource.depth ?? 0
+  if (category === 'organic') resourceDepth = (resourceDepth || 0) * 5 // Range piccolo
+  else if (category === 'inorganic') resourceDepth = (resourceDepth || 0) * 10
+  else if (category === 'alien') resourceDepth = (resourceDepth || 0) * 30 // Range più ampio
+
+  // Applica proiezione 3D se abbiamo le dimensioni del canvas
+  let x = baseX
+  let y = baseY
+  let depthScale = 1
+
+  if (canvasWidth > 0 && canvasHeight > 0 && (Math.abs(tilt) > 0.1 || Math.abs(orbit) > 0.1)) {
+    const projected = project3D(
+      baseX, baseY, resourceDepth,
+      tilt, orbit,
+      canvasWidth / 2, canvasHeight / 2,
+      1
+    )
+
+    if (!projected.visible) return // Risorsa dietro la camera
+
+    x = projected.x
+    y = projected.y
+    depthScale = projected.scale
+  }
+
   const visual = resource.visual
 
   // Base size basato su quantità - risorse MOLTO più piccole delle Animae
@@ -2796,7 +3229,8 @@ function drawResource(
   const baseSize = 1 + quantityRatio * 2 // 1-3 unità base
   const scale = Math.min(scaleX, scaleY)
   // Risorse piccole ma visibili - circa 3-6 pixel
-  const size = Math.max(3, baseSize * visual.scale * scale * 0.04)
+  // Applica depthScale per proiezione 3D
+  const size = Math.max(3, baseSize * visual.scale * scale * 0.04 * depthScale)
 
   // Pulse basato sulla CATEGORIA (emergente dalla fisica)
   // Organic: pulsazione lenta perché rigenera
@@ -3100,6 +3534,7 @@ function drawResourceShape(
 /**
  * Disegna un effetto meteorologico.
  * Ogni tipo di meteo ha effetti visivi distinti.
+ * Ora con supporto proiezione 3D per sincronizzarsi con il resto del mondo.
  */
 function drawWeatherEffect(
   ctx: CanvasRenderingContext2D,
@@ -3108,11 +3543,66 @@ function drawWeatherEffect(
   scaleY: number,
   time: number,
   offsetX: number,
-  offsetY: number
+  offsetY: number,
+  tilt: number = 0,
+  orbit: number = 0,
+  canvasWidth: number = 0,
+  canvasHeight: number = 0
 ) {
-  const x = (weather.position.x - offsetX) * scaleX
-  const y = (weather.position.y - offsetY) * scaleY
-  const radius = weather.radius * Math.min(scaleX, scaleY)
+  const baseX = (weather.position.x - offsetX) * scaleX
+  const baseY = (weather.position.y - offsetY) * scaleY
+
+  // Gli eventi meteo hanno profondità diverse in base al tipo:
+  // - Rain/CrystalShower: cadono dall'alto (Z = 50-80)
+  // - Wind/VoidBreeze: nell'aria (Z = 30-50)
+  // - DreamFog: basso al suolo (Z = 5-15)
+  // - GravityStorm/TimeRipple/QuantumFlicker: fluttuano a varie altezze (Z = 20-60)
+  let weatherDepth = 40 // Default medio-alto
+  switch (weather.type) {
+    case 'rain':
+    case 'crystalShower':
+      weatherDepth = 60 + Math.sin(time * 0.5) * 20 // 40-80, effetto caduta
+      break
+    case 'wind':
+    case 'voidBreeze':
+      weatherDepth = 35 + Math.sin(time * 0.3) * 15 // 20-50
+      break
+    case 'dreamFog':
+      weatherDepth = 10 + Math.sin(time * 0.2) * 5 // 5-15, nebbia bassa
+      break
+    case 'gravityStorm':
+      weatherDepth = 45 + Math.sin(time * 0.7) * 15 // 30-60
+      break
+    case 'timeRipple':
+      weatherDepth = 30 + Math.sin(time * 0.4) * 20 // 10-50
+      break
+    case 'quantumFlicker':
+      weatherDepth = 40 + Math.sin(time * 1.2) * 30 // 10-70, molto variabile
+      break
+  }
+
+  // Applica proiezione 3D
+  let x = baseX
+  let y = baseY
+  let depthScale = 1
+
+  if (canvasWidth > 0 && canvasHeight > 0 && (Math.abs(tilt) > 0.1 || Math.abs(orbit) > 0.1)) {
+    const projected = project3D(
+      baseX, baseY, weatherDepth,
+      tilt, orbit,
+      canvasWidth / 2, canvasHeight / 2,
+      1
+    )
+
+    if (!projected.visible) return // Evento dietro la camera
+
+    x = projected.x
+    y = projected.y
+    depthScale = projected.scale
+  }
+
+  // Scala il raggio in base alla proiezione 3D
+  const radius = weather.radius * Math.min(scaleX, scaleY) * depthScale
   const intensity = weather.intensity
 
   switch (weather.type) {

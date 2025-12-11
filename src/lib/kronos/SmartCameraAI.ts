@@ -72,11 +72,16 @@ export type ShotType =
   | 'dolly'          // Avvicinamento/allontanamento
   | 'pan'            // Rotazione orizzontale
   | 'crane'          // Movimento verticale (altezza camera 3D)
+  | 'world_overview' // Vista completa dell'universo (documentario)
+  | 'neural_focus'   // Focus sulla rete neurale/connessioni
+  | 'epic_zoom'      // Zoom drammatico in/out per eventi epici
+  | 'depth_dive'     // Viaggio attraverso le profondità 3D
+  | 'swarm_follow'   // Segue movimenti di gruppo
 
 /** Soggetto potenziale per la camera */
 export interface CameraSubject {
   id: string
-  type: 'anima' | 'group' | 'zone' | 'event' | 'interaction'
+  type: 'anima' | 'group' | 'zone' | 'event' | 'interaction' | 'world' | 'neural_web' | 'depth_layer'
   position: Vector2D
   /** Score di interesse (0-100) */
   interestScore: number
@@ -92,6 +97,10 @@ export interface CameraSubject {
   suggestedZoom: number
   /** Altezza camera 3D suggerita */
   suggestedHeight: number
+  /** Rotazione 3D suggerita (tilt) in gradi */
+  suggestedTilt?: number
+  /** Rotazione 3D suggerita (orbit) in gradi */
+  suggestedOrbit?: number
 }
 
 /** Decisione corrente della camera AI */
@@ -362,6 +371,170 @@ export function findActiveEvents(
   return subjects
 }
 
+/**
+ * Crea soggetto per vista panoramica dell'universo.
+ * Perfetto per transizioni e momenti di calma.
+ */
+export function findWorldOverviewSubject(
+  world: World
+): CameraSubject | null {
+  if (world.animae.length < 3) return null
+
+  // Calcola il centro di massa di tutte le Animae
+  const center = {
+    x: world.animae.reduce((sum, a) => sum + a.position.x, 0) / world.animae.length,
+    y: world.animae.reduce((sum, a) => sum + a.position.y, 0) / world.animae.length,
+  }
+
+  // Varietà di shot panoramici
+  const overviewTypes: Array<{
+    tilt: number
+    orbit: number
+    zoom: number
+    reason: string
+  }> = [
+    { tilt: 30, orbit: 0, zoom: 0.3, reason: 'Vista dall\'alto' },
+    { tilt: 15, orbit: 45, zoom: 0.4, reason: 'Vista obliqua' },
+    { tilt: 0, orbit: 90, zoom: 0.35, reason: 'Vista laterale' },
+    { tilt: 25, orbit: -30, zoom: 0.5, reason: 'Panoramica ampia' },
+  ]
+
+  const selected = overviewTypes[Math.floor(Math.random() * overviewTypes.length)]
+
+  return {
+    id: `world_overview_${Date.now()}`,
+    type: 'world',
+    position: center,
+    interestScore: 40 + Math.random() * 20, // Base score per panoramica
+    reason: selected.reason,
+    involvedAnimae: world.animae.map(a => a.id),
+    suggestedDuration: 400 + Math.random() * 200, // 4-6 secondi
+    suggestedShot: 'world_overview',
+    suggestedZoom: selected.zoom,
+    suggestedHeight: 0.8,
+    suggestedTilt: selected.tilt,
+    suggestedOrbit: selected.orbit,
+  }
+}
+
+/**
+ * Crea soggetto per osservare la rete neurale/connessioni tra Animae.
+ * Focalizza su cluster con molte relazioni.
+ */
+export function findNeuralWebSubject(
+  world: World,
+  recentEvents: WorldEvent[]
+): CameraSubject | null {
+  // Trova l'Anima con più connessioni (hub della rete)
+  let bestHub: { anima: typeof world.animae[0]; connections: number } | null = null
+
+  for (const anima of world.animae) {
+    const connections = anima.relationships.length
+    if (!bestHub || connections > bestHub.connections) {
+      bestHub = { anima, connections }
+    }
+  }
+
+  if (!bestHub || bestHub.connections < 2) return null
+
+  // Trova tutte le Animae connesse
+  const connectedIds = bestHub.anima.relationships.map(r => r.targetId)
+  const connectedAnimae = world.animae.filter(a =>
+    connectedIds.includes(a.id)
+  )
+
+  // Centro del cluster
+  const all = [bestHub.anima, ...connectedAnimae]
+  const center = {
+    x: all.reduce((sum, a) => sum + a.position.x, 0) / all.length,
+    y: all.reduce((sum, a) => sum + a.position.y, 0) / all.length,
+  }
+
+  // Score basato su connessioni e attività recente
+  const activityBonus = recentEvents.filter(e =>
+    connectedIds.includes(e.data.animaId as string) ||
+    connectedIds.includes(e.data.targetId as string)
+  ).length * 5
+
+  return {
+    id: `neural_web_${bestHub.anima.id}`,
+    type: 'neural_web',
+    position: center,
+    interestScore: 50 + bestHub.connections * 8 + activityBonus,
+    reason: `Rete sociale di ${bestHub.anima.name} (${bestHub.connections} connessioni)`,
+    involvedAnimae: [bestHub.anima.id, ...connectedIds],
+    suggestedDuration: 350 + bestHub.connections * 30,
+    suggestedShot: 'neural_focus',
+    suggestedZoom: Math.max(0.6, 1.2 - connectedAnimae.length * 0.1),
+    suggestedHeight: 0.6,
+    suggestedTilt: 20,
+    suggestedOrbit: 15,
+  }
+}
+
+/**
+ * Crea soggetto per esplorare le profondità 3D.
+ * Viaggio cinematico attraverso i layer di profondità.
+ */
+export function findDepthLayerSubject(
+  world: World
+): CameraSubject | null {
+  // Raggruppa Animae per fascia di profondità
+  const layers: Record<string, typeof world.animae> = {
+    sky: [],      // depth > 50
+    surface: [],  // depth -20 to 50
+    depths: [],   // depth < -20
+  }
+
+  for (const anima of world.animae) {
+    const depth = anima.physics?.depth ?? 0
+    if (depth > 50) layers.sky.push(anima)
+    else if (depth < -20) layers.depths.push(anima)
+    else layers.surface.push(anima)
+  }
+
+  // Scegli il layer più interessante (quello con più varietà)
+  const layerScores = {
+    sky: layers.sky.length * 1.2,  // Bonus per volo
+    surface: layers.surface.length * 1.0,
+    depths: layers.depths.length * 1.3,  // Bonus per esplorazione profonda
+  }
+
+  const bestLayer = Object.entries(layerScores)
+    .sort(([, a], [, b]) => b - a)[0]
+
+  const animaeInLayer = layers[bestLayer[0] as keyof typeof layers]
+  if (animaeInLayer.length < 2) return null
+
+  const center = {
+    x: animaeInLayer.reduce((sum, a) => sum + a.position.x, 0) / animaeInLayer.length,
+    y: animaeInLayer.reduce((sum, a) => sum + a.position.y, 0) / animaeInLayer.length,
+  }
+
+  const layerConfig = {
+    sky: { tilt: 45, orbit: 10, reason: 'Creature del cielo' },
+    surface: { tilt: 0, orbit: 0, reason: 'Vita in superficie' },
+    depths: { tilt: -30, orbit: -15, reason: 'Creature degli abissi' },
+  }
+
+  const config = layerConfig[bestLayer[0] as keyof typeof layerConfig]
+
+  return {
+    id: `depth_layer_${bestLayer[0]}`,
+    type: 'depth_layer',
+    position: center,
+    interestScore: 45 + animaeInLayer.length * 5,
+    reason: config.reason,
+    involvedAnimae: animaeInLayer.map(a => a.id),
+    suggestedDuration: 300 + animaeInLayer.length * 20,
+    suggestedShot: 'depth_dive',
+    suggestedZoom: 0.8,
+    suggestedHeight: bestLayer[0] === 'sky' ? 0.3 : (bestLayer[0] === 'depths' ? 0.9 : 0.5),
+    suggestedTilt: config.tilt,
+    suggestedOrbit: config.orbit,
+  }
+}
+
 // ============================================================================
 // SMART CAMERA AI CLASS
 // ============================================================================
@@ -562,6 +735,33 @@ export class SmartCameraAI {
     const eventSubjects = findActiveEvents(world, recentEvents)
     subjects.push(...eventSubjects)
 
+    // === CINEMATIC SHOTS ===
+
+    // World Overview (documentario) - ogni tanto mostra l'universo intero
+    // Probabilità basata su tempo dall'ultimo overview
+    const lastOverview = this.recentSubjects.find(s => s.type === 'world')
+    const overviewProbability = lastOverview ? 0.05 : 0.15
+    if (Math.random() < overviewProbability) {
+      const worldOverview = findWorldOverviewSubject(world)
+      if (worldOverview) subjects.push(worldOverview)
+    }
+
+    // Neural Web (rete sociale) - osserva i cluster di connessioni
+    const lastNeural = this.recentSubjects.find(s => s.type === 'neural_web')
+    const neuralProbability = lastNeural ? 0.08 : 0.12
+    if (Math.random() < neuralProbability) {
+      const neuralWeb = findNeuralWebSubject(world, recentEvents)
+      if (neuralWeb) subjects.push(neuralWeb)
+    }
+
+    // Depth Layer (esplorazione 3D) - viaggio nelle profondità
+    const lastDepth = this.recentSubjects.find(s => s.type === 'depth_layer')
+    const depthProbability = lastDepth ? 0.06 : 0.10
+    if (Math.random() < depthProbability) {
+      const depthLayer = findDepthLayerSubject(world)
+      if (depthLayer) subjects.push(depthLayer)
+    }
+
     // Sort by interest
     subjects.sort((a, b) => b.interestScore - a.interestScore)
 
@@ -618,6 +818,14 @@ export class SmartCameraAI {
     // Update camera
     this.camera3D = focusCameraOn(this.camera3D, subject.position, subject.suggestedZoom)
     this.camera3D = setCameraHeight(this.camera3D, subject.suggestedHeight)
+
+    // Apply 3D rotation if suggested
+    if (subject.suggestedTilt !== undefined) {
+      this.camera3D.targetTilt = subject.suggestedTilt
+    }
+    if (subject.suggestedOrbit !== undefined) {
+      this.camera3D.targetOrbit = subject.suggestedOrbit
+    }
   }
 
   private updateTracking(world: World, tick: number): void {
