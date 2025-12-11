@@ -106,7 +106,7 @@ export default function KronosDevPage() {
   const fetchDeepZoom = useCallback(async () => {
     if (!selectedAnima) return
     try {
-      const res = await fetch(`/api/kronos/deep-zoom/${selectedAnima}?level=${deepZoomLevel}`)
+      const res = await fetch(`/api/kronos?view=deep-zoom&id=${selectedAnima}&level=${deepZoomLevel}`)
       const data = await res.json()
       if (data.success) {
         setDeepZoomData(data.data)

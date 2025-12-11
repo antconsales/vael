@@ -457,18 +457,288 @@ export class StubLLMBridge implements ILLMBridge {
 }
 
 // ============================================================================
-// FACTORY
+// OLLAMA IMPLEMENTATION (Local LLM)
 // ============================================================================
 
 /**
- * Crea un bridge LLM.
- * Per ora restituisce lo stub, in futuro può essere configurato.
+ * Implementazione per Ollama (LLM locale).
+ * Usa modelli come llama3, mistral, etc.
  */
-export function createLLMBridge(config?: {
-  provider?: string
+export class OllamaLLMBridge implements ILLMBridge {
+  readonly provider = 'ollama'
+  private baseUrl: string
+  private model: string
+
+  constructor(config: { baseUrl?: string; model?: string } = {}) {
+    this.baseUrl = config.baseUrl || 'http://localhost:11434'
+    this.model = config.model || 'llama3'
+  }
+
+  isReady(): boolean {
+    // In produzione, verificare che Ollama sia in esecuzione
+    return true
+  }
+
+  async generateNarrative(request: LLMNarrativeRequest): Promise<LLMNarrativeResponse> {
+    const prompt = this.buildPrompt(request)
+
+    try {
+      const response = await fetch(`${this.baseUrl}/api/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: this.model,
+          prompt,
+          stream: false,
+          options: {
+            temperature: 0.8,
+            top_p: 0.9,
+            max_tokens: request.maxLength || 500,
+          },
+        }),
+      })
+
+      if (!response.ok) {
+        throw new Error(`Ollama error: ${response.status}`)
+      }
+
+      const data = await response.json()
+
+      return {
+        success: true,
+        text: data.response || '',
+        metadata: {
+          model: this.model,
+          generatedAt: Date.now(),
+        },
+      }
+    } catch (error) {
+      console.error('[OllamaLLMBridge] Error:', error)
+      // Fallback a stub
+      const stub = new StubLLMBridge()
+      return stub.generateNarrative(request)
+    }
+  }
+
+  async generateEraName(context: LLMWorldContext): Promise<string> {
+    const prompt = `Genera un nome poetico per un'era in un mondo alieno.
+Era numero: ${context.era}
+Popolazione: ${context.population}
+Mood: ${context.currentMood.dominant}
+Stagione: ${context.season}
+
+Rispondi SOLO con il nome dell'era, niente altro. Esempio: "Era delle Ombre Fluide"
+Nome:`
+
+    try {
+      const response = await fetch(`${this.baseUrl}/api/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: this.model,
+          prompt,
+          stream: false,
+          options: { temperature: 0.9, max_tokens: 50 },
+        }),
+      })
+
+      if (!response.ok) throw new Error('Ollama error')
+
+      const data = await response.json()
+      const text = (data.response || '').trim().split('\n')[0]
+      return text || `Era ${context.era}`
+    } catch {
+      return `Era delle ${['Ombre', 'Luci', 'Onde', 'Echi'][context.era % 4]} ${['Silenziose', 'Fluide', 'Pulsanti', 'Eterne'][context.era % 4]}`
+    }
+  }
+
+  async generateLegendTitle(profile: LLMAnimaProfile): Promise<string> {
+    const stub = new StubLLMBridge()
+    return stub.generateLegendTitle(profile)
+  }
+
+  private buildPrompt(request: LLMNarrativeRequest): string {
+    const { type, context, focus, event, style, language = 'it' } = request
+    const lang = language === 'it' ? 'italiano' : 'inglese'
+
+    let systemPrompt = `Sei un narratore poetico per VAEL, un mondo alieno dove creature chiamate Animae evolvono, formano legami, e trascendono.
+Scrivi in ${lang}, in modo ${style?.tone || 'poetico'} e ${style?.length || 'breve'}.
+Non usare liste o formattazione. Solo prosa fluida.`
+
+    let contextPrompt = `
+CONTESTO MONDO:
+- Era: ${context.eraName} (era ${context.era})
+- Popolazione: ${context.population} Animae
+- Generazione massima: ${context.maxGeneration}
+- Mood: ${context.currentMood.dominant}
+- Ciclo: ${context.cycle}
+- Stagione: ${context.season}
+`
+
+    if (context.protagonists.length > 0) {
+      contextPrompt += '\nPROTAGONISTI:\n'
+      for (const p of context.protagonists.slice(0, 3)) {
+        contextPrompt += `- ${p.name} (Gen ${p.generation}, ${p.role}): ${p.emotion}, ${p.recentActivity}\n`
+      }
+    }
+
+    let taskPrompt = ''
+    switch (type) {
+      case 'world_observation':
+        taskPrompt = 'Descrivi brevemente lo stato attuale del mondo. Max 3 frasi.'
+        break
+      case 'event_narration':
+        taskPrompt = event
+          ? `Narra questo evento: ${event.description}. Coinvolti: ${event.actors.join(', ')}`
+          : 'Descrivi un momento significativo.'
+        break
+      case 'character_spotlight':
+        taskPrompt = focus
+          ? `Racconta brevemente di ${focus.name}, ${focus.role}. Età: ${focus.age}, Stato: ${focus.state}, Emozione: ${focus.emotion}`
+          : 'Descrivi un Anima significativa.'
+        break
+      case 'poetic_interlude':
+        taskPrompt = 'Scrivi 2-3 righe poetiche sull\'essenza di questo momento nel mondo.'
+        break
+      default:
+        taskPrompt = 'Osserva e narra.'
+    }
+
+    return `${systemPrompt}\n\n${contextPrompt}\n\nCOMPITO: ${taskPrompt}\n\nNARRAZIONE:`
+  }
+}
+
+// ============================================================================
+// ANTHROPIC IMPLEMENTATION (Claude API)
+// ============================================================================
+
+/**
+ * Implementazione per Claude API.
+ */
+export class AnthropicLLMBridge implements ILLMBridge {
+  readonly provider = 'anthropic'
+  private apiKey: string
+  private model: string
+
+  constructor(config: { apiKey: string; model?: string }) {
+    this.apiKey = config.apiKey
+    this.model = config.model || 'claude-3-haiku-20240307'
+  }
+
+  isReady(): boolean {
+    return !!this.apiKey
+  }
+
+  async generateNarrative(request: LLMNarrativeRequest): Promise<LLMNarrativeResponse> {
+    const prompt = this.buildPrompt(request)
+
+    try {
+      const response = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': this.apiKey,
+          'anthropic-version': '2023-06-01',
+        },
+        body: JSON.stringify({
+          model: this.model,
+          max_tokens: request.maxLength || 500,
+          messages: [{ role: 'user', content: prompt }],
+        }),
+      })
+
+      if (!response.ok) {
+        throw new Error(`Anthropic error: ${response.status}`)
+      }
+
+      const data = await response.json()
+      const text = data.content?.[0]?.text || ''
+
+      return {
+        success: true,
+        text,
+        metadata: {
+          model: this.model,
+          tokensUsed: data.usage?.output_tokens,
+          generatedAt: Date.now(),
+        },
+      }
+    } catch (error) {
+      console.error('[AnthropicLLMBridge] Error:', error)
+      const stub = new StubLLMBridge()
+      return stub.generateNarrative(request)
+    }
+  }
+
+  async generateEraName(context: LLMWorldContext): Promise<string> {
+    const stub = new StubLLMBridge()
+    return stub.generateEraName(context)
+  }
+
+  async generateLegendTitle(profile: LLMAnimaProfile): Promise<string> {
+    const stub = new StubLLMBridge()
+    return stub.generateLegendTitle(profile)
+  }
+
+  private buildPrompt(request: LLMNarrativeRequest): string {
+    // Simile a Ollama
+    const ollama = new OllamaLLMBridge()
+    return (ollama as unknown as { buildPrompt: (r: LLMNarrativeRequest) => string }).buildPrompt(request)
+  }
+}
+
+// ============================================================================
+// FACTORY
+// ============================================================================
+
+export type LLMProvider = 'stub' | 'ollama' | 'anthropic'
+
+export interface LLMBridgeConfig {
+  provider: LLMProvider
   apiKey?: string
-}): ILLMBridge {
-  // Per ora, sempre stub
-  // In futuro: switch su config.provider per OpenAI, Anthropic, etc.
-  return new StubLLMBridge()
+  baseUrl?: string
+  model?: string
+}
+
+/**
+ * Crea un bridge LLM basato sulla configurazione.
+ */
+export function createLLMBridge(config?: LLMBridgeConfig): ILLMBridge {
+  if (!config) {
+    return new StubLLMBridge()
+  }
+
+  switch (config.provider) {
+    case 'ollama':
+      return new OllamaLLMBridge({
+        baseUrl: config.baseUrl,
+        model: config.model,
+      })
+
+    case 'anthropic':
+      if (!config.apiKey) {
+        console.warn('[LLMBridge] Anthropic richiede apiKey, usando stub')
+        return new StubLLMBridge()
+      }
+      return new AnthropicLLMBridge({
+        apiKey: config.apiKey,
+        model: config.model,
+      })
+
+    case 'stub':
+    default:
+      return new StubLLMBridge()
+  }
+}
+
+/**
+ * Crea un bridge LLM dalle variabili d'ambiente.
+ */
+export function createLLMBridgeFromEnv(): ILLMBridge {
+  const provider = (process.env.VAEL_LLM_PROVIDER || 'stub') as LLMProvider
+  const apiKey = process.env.VAEL_LLM_API_KEY
+  const baseUrl = process.env.VAEL_LLM_BASE_URL
+  const model = process.env.VAEL_LLM_MODEL
+
+  return createLLMBridge({ provider, apiKey, baseUrl, model })
 }

@@ -8,6 +8,7 @@
  * - MythologySystem: Miti e leggende
  * - LifePurpose: Scopo esistenziale
  * - ObserverEffect: Effetto osservatore
+ * - DivineSystem: Preghiere, fede, miracoli, profeti, siti sacri
  */
 
 import type { Anima, WorldEvent } from '../types'
@@ -66,6 +67,28 @@ import {
   initializeObservationState,
 } from './ObserverEffect'
 
+import {
+  initializeFaith,
+  processDivineTick,
+  getFaithState,
+  getDivineStats,
+  generateDivineThought,
+  getSacredSites,
+  getAllProphets,
+  getPendingPrayers,
+} from './DivineSystem'
+
+import {
+  initializeFourthWall,
+  updateCollectiveAwareness,
+  generateDirectMessage,
+  recordSignificantEvent,
+  presentMoralChoice,
+  getCollectiveState,
+  getCurrentPhase,
+  getCreatorKarma,
+} from './FourthWallSystem'
+
 // ============================================================================
 // TYPES
 // ============================================================================
@@ -79,6 +102,7 @@ export interface SoulTickResult {
 export interface SoulSystemsState {
   initialized: boolean
   mythologyInitialized: boolean
+  fourthWallInitialized: boolean
 }
 
 // ============================================================================
@@ -88,6 +112,7 @@ export interface SoulSystemsState {
 let soulState: SoulSystemsState = {
   initialized: false,
   mythologyInitialized: false,
+  fourthWallInitialized: false,
 }
 
 // ============================================================================
@@ -106,8 +131,14 @@ export function initializeSoulSystems(tick: number): void {
     soulState.mythologyInitialized = true
   }
 
+  // Inizializza Fourth Wall System (Thronglets-style)
+  if (!soulState.fourthWallInitialized) {
+    initializeFourthWall()
+    soulState.fourthWallInitialized = true
+  }
+
   soulState.initialized = true
-  console.log('[SoulSystems] Initialized')
+  console.log('[SoulSystems] Initialized with Fourth Wall')
 }
 
 /**
@@ -119,6 +150,9 @@ export function initializeSoulForAnima(anima: Anima, tick: number): void {
 
   // Inizializza scopo esistenziale
   initializeLifePurpose(anima, tick)
+
+  // Inizializza fede (Divine System)
+  initializeFaith(anima, tick)
 
   // Registra creazione come interazione con il Creatore
   recordCreatorInteraction(
@@ -251,6 +285,53 @@ export function processSoulTick(
     }
   }
 
+  // 9. SISTEMA DIVINO (preghiere, fede, profeti)
+  const divineResult = processDivineTick(updatedAnima, tick)
+  if (divineResult.prayer) {
+    soulEvents.push({
+      id: `prayer_${tick}`,
+      type: 'mass_event',
+      tick,
+      timestamp: Date.now(),
+      data: {
+        subtype: 'prayer',
+        animaId: updatedAnima.id,
+        animaName: updatedAnima.name,
+        prayerType: divineResult.prayer.type,
+        prayerContent: divineResult.prayer.content,
+      },
+    })
+  }
+  // I pensieri divini hanno priorità alta
+  if (divineResult.thought && !soulThought) {
+    soulThought = divineResult.thought
+  }
+
+  // 10. FOURTH WALL SYSTEM (Thronglets-style)
+  // Le Animae possono parlare direttamente al Creatore
+  if (Math.random() < 0.03) { // 3% chance per tick
+    const directMessage = generateDirectMessage(updatedAnima, tick)
+    if (directMessage) {
+      soulEvents.push({
+        id: `fourth_wall_${tick}`,
+        type: 'mass_event',
+        tick,
+        timestamp: Date.now(),
+        data: {
+          subtype: 'fourth_wall_message',
+          animaId: updatedAnima.id,
+          animaName: updatedAnima.name,
+          messageType: directMessage.type,
+          phase: directMessage.phase,
+        },
+      })
+      // I messaggi Fourth Wall possono sostituire il pensiero
+      if (directMessage.tone === 'dark' || directMessage.tone === 'desperate') {
+        soulThought = `[Al Creatore]: ${directMessage.message.substring(0, 50)}...`
+      }
+    }
+  }
+
   return { updatedAnima, soulThought, soulEvents }
 }
 
@@ -266,6 +347,9 @@ export function handleTranscendence(
   tick: number
 ): WorldEvent[] {
   const events: WorldEvent[] = []
+
+  // FOURTH WALL: Registra la morte per la consapevolezza collettiva
+  recordSignificantEvent('death')
 
   // Crea eredità
   const legacy = createLegacy(anima, tick)
@@ -340,7 +424,7 @@ export function recordObserverLeave(tick: number): void {
 /**
  * Aggiornamenti periodici dei Soul Systems (chiamato ogni N tick)
  */
-export function updateSoulSystemsPeriodic(tick: number): void {
+export function updateSoulSystemsPeriodic(tick: number, animaeCount: number = 0): void {
   // Aggiorna rancori (decay)
   updateGrudges(tick)
 
@@ -350,6 +434,14 @@ export function updateSoulSystemsPeriodic(tick: number): void {
   // Aggiorna conflitti attivi
   for (const conflict of getAllActiveConflicts()) {
     // I conflitti decadono naturalmente
+  }
+
+  // FOURTH WALL: Aggiorna consapevolezza collettiva
+  updateCollectiveAwareness(tick, animaeCount)
+
+  // FOURTH WALL: Possibilità di presentare scelta morale
+  if (tick % 100 === 0) { // Ogni 100 tick
+    presentMoralChoice(tick)
   }
 }
 
@@ -366,6 +458,8 @@ export function getAnimaSoulInfo(animaId: string) {
   const conflictEffect = getConflictEffect({ id: animaId } as Anima)
   const observationDisplay = getObservationReactionDisplay(animaId)
   const knownMyths = getMythsKnownBy(animaId)
+  const faith = getFaithState(animaId)
+  const collectiveState = getCollectiveState()
 
   return {
     creatorBond: creatorBond ? {
@@ -385,6 +479,22 @@ export function getAnimaSoulInfo(animaId: string) {
     isBeingObserved: observationDisplay?.isAware || false,
     observationReaction: observationDisplay?.reaction,
     knownMythsCount: knownMyths.length,
+    // Divine System info
+    faith: faith ? {
+      level: faith.level,
+      faithValue: faith.faithValue,
+      prayerCount: faith.prayerCount,
+      answeredPrayers: faith.answeredPrayers,
+      prophetScore: faith.prophetScore,
+      heresyReason: faith.heresyReason,
+    } : null,
+    // Fourth Wall System info (Thronglets-style)
+    fourthWall: {
+      phase: getCurrentPhase(),
+      awarenessLevel: collectiveState.awarenessLevel,
+      collectiveOpinion: collectiveState.collectiveOpinion,
+      creatorKarma: getCreatorKarma(),
+    },
   }
 }
 
@@ -422,3 +532,27 @@ export {
   getObservationStats,
   getObserverPresence,
 } from './ObserverEffect'
+
+export {
+  getFaithState,
+  getDivineStats,
+  getSacredSites,
+  getAllProphets,
+  getPendingPrayers,
+  grantMiracle,
+} from './DivineSystem'
+
+export {
+  getCollectiveState,
+  getCurrentPhase,
+  getCreatorKarma,
+  getUnreadMessages,
+  getRecentMessages,
+  markMessageRead,
+  processCreatorResponse,
+  getActiveMoralChoices,
+  resolveMoralChoice,
+  type DirectMessage,
+  type MoralChoice,
+  type AwarenessPhase,
+} from './FourthWallSystem'

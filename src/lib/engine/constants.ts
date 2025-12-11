@@ -12,8 +12,8 @@
 // ============================================================================
 
 export const TIME = {
-  /** Millisecondi tra ogni tick - bilanciato per performance */
-  TICK_INTERVAL_MS: 800,
+  /** Millisecondi tra ogni tick base */
+  TICK_INTERVAL_MS: 1500,
 
   /** Ticks per completare un ciclo giorno/notte (aumentato per compensare tick più veloci) */
   TICKS_PER_CYCLE: 600,
@@ -23,6 +23,56 @@ export const TIME = {
 
   /** Stagioni per anno (era minore) */
   SEASONS_PER_YEAR: 4,
+} as const
+
+// ============================================================================
+// PERFORMANCE SCALING - Ottimizzazioni per grandi popolazioni
+// ============================================================================
+
+export const PERFORMANCE = {
+  /** Soglie popolazione per scaling */
+  POPULATION_TIERS: {
+    SMALL: 50,      // < 50: Full processing
+    MEDIUM: 150,    // 50-150: Light optimization
+    LARGE: 300,     // 150-300: Moderate optimization
+    HUGE: 500,      // 300-500: Heavy optimization
+    MASSIVE: 700,   // > 500: Maximum optimization
+  },
+
+  /** Batch size per tiered processing (quante Animae processare per tick) */
+  BATCH_SIZES: {
+    SMALL: 999,     // Processa tutte
+    MEDIUM: 100,    // 100 per tick
+    LARGE: 75,      // 75 per tick
+    HUGE: 50,       // 50 per tick
+    MASSIVE: 30,    // 30 per tick
+  },
+
+  /** Frequenza Soul Systems (ogni N tick) */
+  SOUL_FREQUENCY: {
+    SMALL: 3,
+    MEDIUM: 5,
+    LARGE: 10,
+    HUGE: 15,
+    MASSIVE: 20,
+  },
+
+  /** Frequenza cognizione (ogni N tick) */
+  COGNITION_FREQUENCY: {
+    SMALL: 1,       // Ogni tick
+    MEDIUM: 2,      // Ogni 2 tick
+    LARGE: 3,       // Ogni 3 tick
+    HUGE: 4,        // Ogni 4 tick
+    MASSIVE: 5,     // Ogni 5 tick
+  },
+
+  /** Rendering LOD (Level of Detail) */
+  RENDER_LOD: {
+    FULL_DETAIL_MAX: 100,      // Dettaglio pieno fino a 100 Animae
+    MEDIUM_DETAIL_MAX: 300,    // Dettaglio medio fino a 300
+    LOW_DETAIL_MAX: 600,       // Dettaglio basso fino a 600
+    // Oltre 600: minimal detail
+  },
 } as const
 
 // ============================================================================
@@ -250,6 +300,18 @@ export const ZONES = {
       socialBonus: 1.0,
       creativityBonus: 1.0,
       birthChance: 1.0,
+    },
+  },
+  frontier: {
+    name: 'Frontiera',
+    description: 'Zone ai margini del mondo, ricche di opportunità per pionieri',
+    color: '#3d6b4f',
+    modifiers: {
+      energyDrain: 0.7,        // -30% consumo energia
+      socialBonus: 0.5,        // Meno sociale (territori vuoti)
+      creativityBonus: 1.5,    // Boost creatività (esplorazione)
+      birthChance: 1.3,        // +30% nascite (espansione)
+      movementSpeed: 1.2,      // Movimento più veloce
     },
   },
 } as const
@@ -563,6 +625,9 @@ export const RESOURCES = {
   /** Numero iniziale di risorse nel mondo */
   INITIAL_COUNT: 100,
 
+  /** Massimo risorse GLOBALI nel mondo (hard cap) */
+  MAX_TOTAL: 500,
+
   /** Massimo risorse per isola */
   MAX_PER_ISLAND: 200,
 
@@ -846,4 +911,101 @@ export const METABOLISM = {
 
   /** Penalità energia da cibo non adatto */
   WRONG_FOOD_PENALTY: 0.5,
+} as const
+
+// ============================================================================
+// LIMITS - Limiti per stabilità a lungo termine
+// Cruciale per evitare memory leaks e disk overflow
+// ============================================================================
+
+export const LIMITS = {
+  /** Limiti memoria per Anima */
+  ANIMA: {
+    /** Massimo ricordi per Anima */
+    MAX_MEMORIES: 50,
+    /** Massimo messaggi non letti */
+    MAX_PENDING_MESSAGES: 20,
+    /** Massimo relazioni attive */
+    MAX_RELATIONSHIPS: 30,
+    /** Massimo glifi inventati */
+    MAX_GLYPHS: 100,
+    /** Massimo appendici */
+    MAX_APPENDAGES: 12,
+    /** Età per pruning memorie vecchie (ticks) */
+    MEMORY_PRUNE_AGE: 10000,
+  },
+
+  /** Limiti globali mondo */
+  WORLD: {
+    /** Massimo eventi meteo simultanei */
+    MAX_WEATHER_EVENTS: 5,
+    /** Massimo risorse globali */
+    MAX_RESOURCES: 500,
+    /** Massimo miti globali */
+    MAX_MYTHS: 100,
+    /** Massimo monumenti */
+    MAX_MONUMENTS: 50,
+    /** Massimo eventi pendenti */
+    MAX_PENDING_EVENTS: 200,
+    /** Massimo isole */
+    MAX_ISLANDS: 5,
+    /** Massimo chunk attivi (per futuro chunk system) */
+    MAX_ACTIVE_CHUNKS: 25,
+  },
+
+  /** Limiti storia e persistenza */
+  HISTORY: {
+    /** Massimo snapshot salvati */
+    MAX_SNAPSHOTS: 100,
+    /** Massimo eventi nel log */
+    MAX_EVENTS_LOG: 1000,
+    /** Massimo ere nel museo */
+    MAX_ERAS: 50,
+    /** Massimo leggende salvate */
+    MAX_LEGENDS: 200,
+    /** Ticks tra vacuum database */
+    DB_VACUUM_INTERVAL: 10000,
+  },
+
+  /** Limiti sistemi cognitivi */
+  COGNITION: {
+    /** Massimo modelli Theory of Mind */
+    MAX_MENTAL_MODELS: 20,
+    /** Massimo predizioni pending */
+    MAX_PREDICTIONS: 50,
+    /** Massimo regole grammaticali */
+    MAX_GRAMMAR_RULES: 30,
+    /** Massimo sogni salvati */
+    MAX_DREAM_HISTORY: 20,
+    /** Massimo insight */
+    MAX_INSIGHTS: 30,
+  },
+
+  /** Limiti Kronos (AI Director) */
+  KRONOS: {
+    /** Massimo protagonisti tracciati */
+    MAX_PROTAGONISTS: 20,
+    /** Massimo eventi in coda */
+    MAX_EVENT_QUEUE: 100,
+    /** Massimo narrative history */
+    MAX_NARRATIVE_HISTORY: 50,
+    /** Massimo major events */
+    MAX_MAJOR_EVENTS: 200,
+  },
+
+  /** Intervalli di pruning automatico (in ticks) */
+  PRUNING_INTERVALS: {
+    /** Pulizia memorie vecchie */
+    MEMORY_CLEANUP: 1000,
+    /** Pulizia eventi processati */
+    EVENT_CLEANUP: 500,
+    /** Pulizia risorse decomposte */
+    RESOURCE_CLEANUP: 200,
+    /** Vacuum database SQLite */
+    DATABASE_VACUUM: 10000,
+    /** Salvataggio snapshot */
+    SNAPSHOT_SAVE: 1000,
+    /** Cleanup myths duplicati */
+    MYTH_CLEANUP: 2000,
+  },
 } as const

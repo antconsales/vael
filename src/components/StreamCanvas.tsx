@@ -1,14 +1,14 @@
 'use client'
 
 /**
- * VAEL - Stream Canvas
+ * VAEL - Stream Canvas (Enhanced)
  *
- * Canvas ottimizzato per streaming. Risoluzione fissa,
- * niente interazioni, solo visualizzazione.
+ * Canvas ottimizzato per streaming con effetti visivi avanzati.
+ * Include: correnti, campi energia, eventi cosmici, glow avanzato.
  */
 
 import { useRef, useEffect, useCallback, useMemo } from 'react'
-import { AnimaSnapshot, AnimaMorphology, Island, WorldBounds } from '@/hooks/useVael'
+import { AnimaSnapshot, AnimaMorphology, Island, WorldBounds, ResourceSnapshot, WeatherSnapshot } from '@/hooks/useVael'
 
 // ============================================================================
 // CONSTANTS
@@ -16,7 +16,11 @@ import { AnimaSnapshot, AnimaMorphology, Island, WorldBounds } from '@/hooks/use
 
 const WORLD_WIDTH = 80
 const WORLD_HEIGHT = 60
-const LERP_SPEED = 0.18
+const LERP_SPEED = 0.12 // Più fluido
+
+// Environment Effects Constants
+const CURRENT_COUNT = 3
+const PARTICLE_COUNT = 50
 
 // ============================================================================
 // TYPES
@@ -29,6 +33,25 @@ interface InterpolatedAnima extends AnimaSnapshot {
   targetY: number
 }
 
+interface Particle {
+  x: number
+  y: number
+  vx: number
+  vy: number
+  life: number
+  maxLife: number
+  size: number
+  hue: number
+}
+
+interface Current {
+  x: number
+  y: number
+  angle: number
+  strength: number
+  length: number
+}
+
 // ============================================================================
 // COMPONENT
 // ============================================================================
@@ -37,6 +60,8 @@ interface StreamCanvasProps {
   animae: AnimaSnapshot[]
   islands?: Island[]
   bounds?: WorldBounds
+  resources?: ResourceSnapshot[]
+  weather?: WeatherSnapshot[]
   cycle: 'dawn' | 'day' | 'dusk' | 'night'
   width: number
   height: number
@@ -56,10 +81,29 @@ const CYCLE_BRIGHTNESS = {
   night: 0.3,
 }
 
+// LOD (Level of Detail) thresholds
+const LOD_THRESHOLDS = {
+  FULL: 100,      // < 100 animae: full detail
+  MEDIUM: 300,    // 100-300: medium detail
+  LOW: 600,       // 300-600: low detail
+  MINIMAL: 999,   // > 600: minimal detail
+}
+
+type LODLevel = 'FULL' | 'MEDIUM' | 'LOW' | 'MINIMAL'
+
+function getLODLevel(animaeCount: number): LODLevel {
+  if (animaeCount < LOD_THRESHOLDS.FULL) return 'FULL'
+  if (animaeCount < LOD_THRESHOLDS.MEDIUM) return 'MEDIUM'
+  if (animaeCount < LOD_THRESHOLDS.LOW) return 'LOW'
+  return 'MINIMAL'
+}
+
 export default function StreamCanvas({
   animae,
   islands = [],
   bounds = DEFAULT_BOUNDS,
+  resources = [],
+  weather = [],
   cycle,
   width,
   height,
@@ -68,6 +112,42 @@ export default function StreamCanvas({
   const animationRef = useRef<number | null>(null)
   const timeRef = useRef(0)
   const interpolatedAnimaeRef = useRef<Map<string, InterpolatedAnima>>(new Map())
+
+  // Environment state
+  const particlesRef = useRef<Particle[]>([])
+  const currentsRef = useRef<Current[]>([])
+
+  // Initialize particles and currents
+  useEffect(() => {
+    // Initialize particles
+    const particles: Particle[] = []
+    for (let i = 0; i < PARTICLE_COUNT; i++) {
+      particles.push({
+        x: Math.random() * WORLD_WIDTH,
+        y: Math.random() * WORLD_HEIGHT,
+        vx: (Math.random() - 0.5) * 0.1,
+        vy: (Math.random() - 0.5) * 0.1,
+        life: Math.random() * 200,
+        maxLife: 200 + Math.random() * 200,
+        size: 1 + Math.random() * 2,
+        hue: 180 + Math.random() * 60,
+      })
+    }
+    particlesRef.current = particles
+
+    // Initialize currents
+    const currents: Current[] = []
+    for (let i = 0; i < CURRENT_COUNT; i++) {
+      currents.push({
+        x: Math.random() * WORLD_WIDTH,
+        y: Math.random() * WORLD_HEIGHT,
+        angle: Math.random() * Math.PI * 2,
+        strength: 0.1 + Math.random() * 0.2,
+        length: 20 + Math.random() * 30,
+      })
+    }
+    currentsRef.current = currents
+  }, [])
 
   // Calcola dimensioni mondo
   const worldDimensions = useMemo(() => {
@@ -133,22 +213,204 @@ export default function StreamCanvas({
       interpolated.displayY += (interpolated.targetY - interpolated.displayY) * LERP_SPEED
     }
 
-    // Clear
-    ctx.fillStyle = '#0a0a0f'
-    ctx.fillRect(0, 0, canvasWidth, canvasHeight)
-
     const worldW = worldDimensions.width
     const worldH = worldDimensions.height
     const scaleX = canvasWidth / worldW
     const scaleY = canvasHeight / worldH
+    const brightness = CYCLE_BRIGHTNESS[cycle]
 
-    // Draw islands
+    // ==========================================
+    // BACKGROUND with gradient
+    // ==========================================
+    const bgGradient = ctx.createRadialGradient(
+      canvasWidth / 2, canvasHeight / 2, 0,
+      canvasWidth / 2, canvasHeight / 2, canvasWidth * 0.8
+    )
+    const bgColors = {
+      dawn: ['#1a1525', '#0a0a12'],
+      day: ['#12141e', '#080810'],
+      dusk: ['#1a1220', '#0a080f'],
+      night: ['#0d0d15', '#050508'],
+    }
+    bgGradient.addColorStop(0, bgColors[cycle][0])
+    bgGradient.addColorStop(1, bgColors[cycle][1])
+    ctx.fillStyle = bgGradient
+    ctx.fillRect(0, 0, canvasWidth, canvasHeight)
+
+    // ==========================================
+    // ENERGY FIELDS (zone glow)
+    // ==========================================
+    const energyZones = [
+      { x: worldW * 0.22, y: worldH * 0.5, r: worldW * 0.12, hue: 260, name: 'nexus' },
+      { x: worldW * 0.7, y: worldH * 0.42, r: worldW * 0.15, hue: 140, name: 'grove' },
+      { x: worldW * 0.5, y: worldH * 0.77, r: worldW * 0.2, hue: 220, name: 'depths' },
+      { x: worldW * 0.5, y: worldH * 0.17, r: worldW * 0.18, hue: 40, name: 'peaks' },
+    ]
+
+    for (const zone of energyZones) {
+      const pulse = 1 + Math.sin(time * 0.5 + zone.hue * 0.01) * 0.15
+      const zx = (zone.x - worldDimensions.offsetX) * scaleX
+      const zy = (zone.y - worldDimensions.offsetY) * scaleY
+      const zr = zone.r * scaleX * pulse
+
+      const zoneGradient = ctx.createRadialGradient(zx, zy, 0, zx, zy, zr)
+      zoneGradient.addColorStop(0, `hsla(${zone.hue}, 50%, 30%, ${0.08 * brightness})`)
+      zoneGradient.addColorStop(0.5, `hsla(${zone.hue}, 40%, 20%, ${0.04 * brightness})`)
+      zoneGradient.addColorStop(1, `hsla(${zone.hue}, 30%, 15%, 0)`)
+
+      ctx.fillStyle = zoneGradient
+      ctx.beginPath()
+      ctx.arc(zx, zy, zr, 0, Math.PI * 2)
+      ctx.fill()
+    }
+
+    // ==========================================
+    // FRONTIER ZONES (corner glow - Game of Life expansion)
+    // ==========================================
+    const frontierZones = [
+      { x1: 0, y1: 0, x2: worldW * 0.15, y2: worldH * 0.2 },           // Top-Left
+      { x1: worldW * 0.85, y1: 0, x2: worldW, y2: worldH * 0.2 },      // Top-Right
+      { x1: 0, y1: worldH * 0.8, x2: worldW * 0.15, y2: worldH },      // Bottom-Left
+      { x1: worldW * 0.85, y1: worldH * 0.8, x2: worldW, y2: worldH }, // Bottom-Right
+    ]
+
+    const frontierPulse = 0.8 + Math.sin(time * 0.8) * 0.2
+    const frontierHue = 160 // Verde-turchese (frontiera = opportunità)
+
+    for (const frontier of frontierZones) {
+      const fx1 = (frontier.x1 - worldDimensions.offsetX) * scaleX
+      const fy1 = (frontier.y1 - worldDimensions.offsetY) * scaleY
+      const fx2 = (frontier.x2 - worldDimensions.offsetX) * scaleX
+      const fy2 = (frontier.y2 - worldDimensions.offsetY) * scaleY
+      const fw = fx2 - fx1
+      const fh = fy2 - fy1
+
+      // Glow gradient from corner toward center
+      const centerX = (fx1 + fx2) / 2
+      const centerY = (fy1 + fy2) / 2
+      const maxDist = Math.sqrt(fw * fw + fh * fh)
+
+      const frontierGradient = ctx.createRadialGradient(
+        centerX, centerY, 0,
+        centerX, centerY, maxDist * 0.7
+      )
+      frontierGradient.addColorStop(0, `hsla(${frontierHue}, 60%, 40%, ${0.12 * brightness * frontierPulse})`)
+      frontierGradient.addColorStop(0.5, `hsla(${frontierHue}, 50%, 30%, ${0.06 * brightness * frontierPulse})`)
+      frontierGradient.addColorStop(1, `hsla(${frontierHue}, 40%, 20%, 0)`)
+
+      ctx.fillStyle = frontierGradient
+      ctx.fillRect(fx1, fy1, fw, fh)
+
+      // Small sparkles in frontier zones
+      const sparkleCount = 3
+      for (let i = 0; i < sparkleCount; i++) {
+        const sparklePhase = (time * 0.5 + i * 2.1) % 3
+        if (sparklePhase < 1) {
+          const sx = fx1 + Math.random() * fw
+          const sy = fy1 + Math.random() * fh
+          const sparkleAlpha = (1 - sparklePhase) * 0.4 * brightness
+
+          ctx.fillStyle = `hsla(${frontierHue + 20}, 70%, 70%, ${sparkleAlpha})`
+          ctx.beginPath()
+          ctx.arc(sx, sy, 2 + sparklePhase * 3, 0, Math.PI * 2)
+          ctx.fill()
+        }
+      }
+    }
+
+    // ==========================================
+    // CURRENTS (flowing lines)
+    // ==========================================
+    ctx.globalAlpha = 0.15 * brightness
+    for (const current of currentsRef.current) {
+      const cx = (current.x - worldDimensions.offsetX) * scaleX
+      const cy = (current.y - worldDimensions.offsetY) * scaleY
+
+      // Animate current
+      current.x += Math.cos(current.angle) * 0.05
+      current.y += Math.sin(current.angle) * 0.05
+      current.angle += (Math.random() - 0.5) * 0.02
+
+      // Wrap around
+      if (current.x < 0) current.x = worldW
+      if (current.x > worldW) current.x = 0
+      if (current.y < 0) current.y = worldH
+      if (current.y > worldH) current.y = 0
+
+      // Draw current as curved line
+      ctx.beginPath()
+      ctx.moveTo(cx, cy)
+      for (let i = 1; i <= 5; i++) {
+        const t = i / 5
+        const wave = Math.sin(time * 2 + i) * 10
+        ctx.lineTo(
+          cx + Math.cos(current.angle + wave * 0.02) * current.length * scaleX * t,
+          cy + Math.sin(current.angle + wave * 0.02) * current.length * scaleY * t
+        )
+      }
+      ctx.strokeStyle = `hsla(200, 60%, 60%, ${current.strength})`
+      ctx.lineWidth = 2
+      ctx.lineCap = 'round'
+      ctx.stroke()
+    }
+    ctx.globalAlpha = 1
+
+    // ==========================================
+    // PARTICLES (ambient dust) - Skip for MINIMAL/LOW LOD
+    // ==========================================
+    const particleLod = getLODLevel(interpolatedAnimaeRef.current.size)
+    if (particleLod === 'FULL' || particleLod === 'MEDIUM') {
+      // Reduce particle count for MEDIUM
+      const particleStep = particleLod === 'MEDIUM' ? 2 : 1
+      let particleIndex = 0
+
+      for (const particle of particlesRef.current) {
+        particleIndex++
+        // Skip particles for MEDIUM LOD
+        if (particleLod === 'MEDIUM' && particleIndex % particleStep !== 0) continue
+
+        // Update particle
+        particle.x += particle.vx
+        particle.y += particle.vy
+        particle.life++
+
+        // Respawn if dead
+        if (particle.life > particle.maxLife) {
+          particle.x = Math.random() * worldW
+          particle.y = Math.random() * worldH
+          particle.life = 0
+          particle.hue = 180 + Math.random() * 60
+        }
+
+        // Wrap around
+        if (particle.x < 0) particle.x = worldW
+        if (particle.x > worldW) particle.x = 0
+        if (particle.y < 0) particle.y = worldH
+        if (particle.y > worldH) particle.y = 0
+
+        // Draw particle
+        const px = (particle.x - worldDimensions.offsetX) * scaleX
+        const py = (particle.y - worldDimensions.offsetY) * scaleY
+        const alpha = Math.sin((particle.life / particle.maxLife) * Math.PI) * 0.4 * brightness
+
+        ctx.beginPath()
+        ctx.arc(px, py, particle.size, 0, Math.PI * 2)
+        ctx.fillStyle = `hsla(${particle.hue}, 40%, 70%, ${alpha})`
+        ctx.fill()
+      }
+    }
+
+    // ==========================================
+    // ISLANDS
+    // ==========================================
     for (const island of islands) {
       drawIsland(ctx, island, canvasWidth, canvasHeight, worldW, worldH, worldDimensions.offsetX, worldDimensions.offsetY, time)
     }
 
-    // Subtle grid
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.02)'
+    // ==========================================
+    // SUBTLE GRID
+    // ==========================================
+    ctx.strokeStyle = `rgba(255, 255, 255, ${0.015 * brightness})`
     ctx.lineWidth = 1
     const cellWidth = canvasWidth / worldW
     const cellHeight = canvasHeight / worldH
@@ -167,30 +429,65 @@ export default function StreamCanvas({
       ctx.stroke()
     }
 
-    // Cycle lighting
-    const brightness = CYCLE_BRIGHTNESS[cycle]
+    // ==========================================
+    // RESOURCES (if provided)
+    // ==========================================
+    for (const resource of resources) {
+      drawResource(ctx, resource, scaleX, scaleY, worldDimensions.offsetX, worldDimensions.offsetY, time, brightness)
+    }
+
+    // ==========================================
+    // WEATHER EFFECTS
+    // ==========================================
+    for (const w of weather) {
+      drawWeather(ctx, w, scaleX, scaleY, worldDimensions.offsetX, worldDimensions.offsetY, time, brightness)
+    }
+
+    // ==========================================
+    // CYCLE LIGHTING OVERLAY
+    // ==========================================
     if (brightness < 1) {
-      ctx.fillStyle = `rgba(0, 0, 20, ${1 - brightness})`
+      ctx.fillStyle = `rgba(5, 5, 20, ${(1 - brightness) * 0.5})`
       ctx.fillRect(0, 0, canvasWidth, canvasHeight)
+
+      // Night stars
+      if (cycle === 'night') {
+        for (let i = 0; i < 30; i++) {
+          const sx = (Math.sin(i * 1234.5) * 0.5 + 0.5) * canvasWidth
+          const sy = (Math.cos(i * 2345.6) * 0.5 + 0.5) * canvasHeight
+          const twinkle = Math.sin(time * 3 + i) * 0.3 + 0.7
+          ctx.beginPath()
+          ctx.arc(sx, sy, 1 + Math.random(), 0, Math.PI * 2)
+          ctx.fillStyle = `rgba(255, 255, 255, ${0.3 * twinkle})`
+          ctx.fill()
+        }
+      }
     }
 
-    // Draw Animae
+    // ==========================================
+    // ANIMAE (with LOD optimization)
+    // ==========================================
+    const animaeCount = interpolatedAnimaeRef.current.size
+    const lodLevel = getLODLevel(animaeCount)
+
     for (const interpolated of interpolatedAnimaeRef.current.values()) {
-      drawAnima(ctx, interpolated, canvasWidth, canvasHeight, worldW, worldH, worldDimensions.offsetX, worldDimensions.offsetY, time)
+      drawAnima(ctx, interpolated, canvasWidth, canvasHeight, worldW, worldH, worldDimensions.offsetX, worldDimensions.offsetY, time, brightness, lodLevel)
     }
 
-    // Vignette effect for streaming
+    // ==========================================
+    // VIGNETTE
+    // ==========================================
     const vignette = ctx.createRadialGradient(
-      canvasWidth / 2, canvasHeight / 2, canvasWidth * 0.3,
-      canvasWidth / 2, canvasHeight / 2, canvasWidth * 0.7
+      canvasWidth / 2, canvasHeight / 2, canvasWidth * 0.25,
+      canvasWidth / 2, canvasHeight / 2, canvasWidth * 0.75
     )
     vignette.addColorStop(0, 'rgba(0, 0, 0, 0)')
-    vignette.addColorStop(1, 'rgba(0, 0, 0, 0.3)')
+    vignette.addColorStop(1, 'rgba(0, 0, 0, 0.4)')
     ctx.fillStyle = vignette
     ctx.fillRect(0, 0, canvasWidth, canvasHeight)
 
     timeRef.current += 0.016
-  }, [cycle, islands, worldDimensions])
+  }, [cycle, islands, resources, weather, worldDimensions])
 
   // Animation loop
   useEffect(() => {
@@ -312,13 +609,52 @@ function drawAnima(
   worldHeight: number,
   offsetX: number,
   offsetY: number,
-  time: number
+  time: number,
+  brightness: number = 1,
+  lodLevel: LODLevel = 'FULL'
 ) {
   const scaleX = canvasWidth / worldWidth
   const scaleY = canvasHeight / worldHeight
 
   const x = (anima.displayX - offsetX) * scaleX
   const y = (anima.displayY - offsetY) * scaleY
+
+  // === LOD MINIMAL: Solo un cerchio base ===
+  if (lodLevel === 'MINIMAL') {
+    const radius = Math.max(2, (3 + anima.size * 2) * Math.min(scaleX, scaleY) / 8)
+    const hue = anima.hue
+    ctx.beginPath()
+    ctx.arc(x, y, radius, 0, Math.PI * 2)
+    ctx.fillStyle = `hsla(${hue}, 60%, 55%, ${0.8 * brightness})`
+    ctx.fill()
+    return
+  }
+
+  // === LOD LOW: Cerchio con glow semplice ===
+  if (lodLevel === 'LOW') {
+    const radius = Math.max(2, (4 + anima.size * 2.5) * Math.min(scaleX, scaleY) / 8)
+    const hue = anima.hue
+    const saturation = 60 + (anima.energy / 100) * 20
+    const lightness = 50 + (anima.energy / 100) * 20
+
+    // Glow semplice
+    const glow = ctx.createRadialGradient(x, y, 0, x, y, radius * 3)
+    glow.addColorStop(0, `hsla(${hue}, ${saturation}%, ${lightness}%, ${0.7 * brightness})`)
+    glow.addColorStop(0.5, `hsla(${hue}, ${saturation}%, ${lightness}%, ${0.2 * brightness})`)
+    glow.addColorStop(1, `hsla(${hue}, ${saturation}%, ${lightness}%, 0)`)
+
+    ctx.beginPath()
+    ctx.arc(x, y, radius * 3, 0, Math.PI * 2)
+    ctx.fillStyle = glow
+    ctx.fill()
+
+    // Core
+    ctx.beginPath()
+    ctx.arc(x, y, radius, 0, Math.PI * 2)
+    ctx.fillStyle = `hsla(${hue}, ${saturation}%, ${lightness + 15}%, ${0.9 * brightness})`
+    ctx.fill()
+    return
+  }
 
   const morph = anima.morphology || {
     shapeType: 'circle',
@@ -332,75 +668,299 @@ function drawAnima(
   }
 
   // Scaled base radius for streaming
-  const baseRadius = (4 + anima.size * 3) * Math.min(scaleX, scaleY) / 8
+  const baseRadius = (5 + anima.size * 3.5) * Math.min(scaleX, scaleY) / 8
 
-  // Pulse
+  // State-based pulse (skip animation for MEDIUM LOD)
   let pulse = 1
   const morphPulse = morph.pulseIntensity || 0.3
-  if (anima.state === 'dreaming') {
-    pulse = 1 - morphPulse + Math.sin(time * 2 + anima.displayX) * morphPulse
-  } else if (anima.state === 'creating') {
-    pulse = 1 + Math.sin(time * 4) * morphPulse
-  } else if (anima.state === 'bonding') {
-    pulse = 1 + morphPulse * 0.3
+
+  if (lodLevel === 'FULL') {
+    if (anima.state === 'dreaming') {
+      pulse = 1 - morphPulse * 0.5 + Math.sin(time * 1.5 + anima.displayX) * morphPulse * 0.5
+    } else if (anima.state === 'creating') {
+      pulse = 1 + Math.sin(time * 4) * morphPulse
+    } else if (anima.state === 'bonding' || anima.state === 'socializing') {
+      pulse = 1 + morphPulse * 0.3 + Math.sin(time * 2) * 0.1
+    } else if (anima.state === 'exploring') {
+      pulse = 1 + Math.sin(time * 3) * 0.15
+    }
+  } else {
+    // MEDIUM: pulse semplificato
+    pulse = 1 + Math.sin(time * 2) * 0.1
   }
 
-  const radius = Math.max(2, baseRadius * pulse)
+  const radius = Math.max(3, baseRadius * pulse)
 
-  // Colors
-  const hue = (anima.hue + (morph.colorShift || 0) + 360) % 360
-  const saturation = 70
-  const lightness = 50 + (anima.energy / 100) * 20
+  // Colors with emotion influence
+  const emotionHueShift: Record<string, number> = {
+    joyful: 10, peaceful: 0, curious: 20, anxious: -20,
+    lonely: -40, angry: -60, creative: 40, affectionate: 30,
+  }
+  const emotionShift = lodLevel === 'FULL' ? (emotionHueShift[anima.emotion || 'neutral'] || 0) : 0
+  const hue = (anima.hue + (morph.colorShift || 0) + emotionShift + 360) % 360
+  const saturation = 65 + (anima.energy / 100) * 25
+  const lightness = 45 + (anima.energy / 100) * 25
 
-  // Glow
-  const glowSize = Math.max(2, radius * 4 * (morph.glowRadius || 1.0))
-  const gradient = ctx.createRadialGradient(x, y, 0, x, y, glowSize)
-  gradient.addColorStop(0, `hsla(${hue}, ${saturation}%, ${lightness}%, 1)`)
-  gradient.addColorStop(0.3, `hsla(${hue}, ${saturation}%, ${lightness}%, 0.6)`)
-  gradient.addColorStop(0.6, `hsla(${hue}, ${saturation}%, ${lightness}%, 0.2)`)
-  gradient.addColorStop(1, `hsla(${hue}, ${saturation}%, ${lightness}%, 0)`)
+  // OUTER GLOW (larger, softer) - solo per FULL LOD
+  if (lodLevel === 'FULL') {
+    const outerGlowSize = Math.max(4, radius * 5 * (morph.glowRadius || 1.0))
+    const outerGradient = ctx.createRadialGradient(x, y, 0, x, y, outerGlowSize)
+    outerGradient.addColorStop(0, `hsla(${hue}, ${saturation}%, ${lightness}%, ${0.6 * brightness})`)
+    outerGradient.addColorStop(0.2, `hsla(${hue}, ${saturation}%, ${lightness}%, ${0.3 * brightness})`)
+    outerGradient.addColorStop(0.5, `hsla(${hue}, ${saturation * 0.8}%, ${lightness}%, ${0.1 * brightness})`)
+    outerGradient.addColorStop(1, `hsla(${hue}, ${saturation}%, ${lightness}%, 0)`)
+
+    ctx.beginPath()
+    ctx.arc(x, y, outerGlowSize, 0, Math.PI * 2)
+    ctx.fillStyle = outerGradient
+    ctx.fill()
+  }
+
+  // INNER GLOW (brighter core) - per FULL e MEDIUM
+  const innerGlowSize = radius * (lodLevel === 'FULL' ? 2.5 : 2.0)
+  const innerGradient = ctx.createRadialGradient(x, y, 0, x, y, innerGlowSize)
+  innerGradient.addColorStop(0, `hsla(${hue}, ${saturation}%, ${Math.min(90, lightness + 30)}%, ${0.9 * brightness})`)
+  innerGradient.addColorStop(0.4, `hsla(${hue}, ${saturation}%, ${lightness + 10}%, ${0.5 * brightness})`)
+  innerGradient.addColorStop(1, `hsla(${hue}, ${saturation}%, ${lightness}%, 0)`)
 
   ctx.beginPath()
-  ctx.arc(x, y, glowSize, 0, Math.PI * 2)
-  ctx.fillStyle = gradient
+  ctx.arc(x, y, innerGlowSize, 0, Math.PI * 2)
+  ctx.fillStyle = innerGradient
   ctx.fill()
 
-  // Core
+  // CORE BODY
   const rotation = (morph.rotationOffset || 0) + time * 0.2
 
   ctx.save()
   ctx.translate(x, y)
   ctx.rotate(rotation)
 
+  // Draw shape with gradient fill
   ctx.beginPath()
   drawShape(ctx, morph.shapeType, radius, morph.vertices || 4, morph.irregularity || 0, time)
-  ctx.fillStyle = `hsla(${hue}, ${saturation}%, ${lightness}%, ${morph.coreOpacity || 0.9})`
+
+  const coreGradient = ctx.createRadialGradient(-radius * 0.2, -radius * 0.2, 0, 0, 0, radius)
+  coreGradient.addColorStop(0, `hsla(${hue}, ${saturation * 0.5}%, 95%, ${(morph.coreOpacity || 0.9) * brightness})`)
+  coreGradient.addColorStop(0.3, `hsla(${hue}, ${saturation}%, ${lightness + 15}%, ${(morph.coreOpacity || 0.9) * brightness})`)
+  coreGradient.addColorStop(1, `hsla(${hue}, ${saturation}%, ${lightness}%, ${(morph.coreOpacity || 0.85) * brightness})`)
+
+  ctx.fillStyle = coreGradient
   ctx.fill()
+
+  // Subtle border
+  ctx.strokeStyle = `hsla(${hue}, ${saturation}%, ${lightness + 20}%, ${0.4 * brightness})`
+  ctx.lineWidth = 1
+  ctx.stroke()
 
   ctx.restore()
 
-  // Dreaming particles
+  // STATE EFFECTS
   if (anima.state === 'dreaming') {
-    for (let i = 0; i < 3; i++) {
-      const angle = time * 0.5 + (i * Math.PI * 2) / 3
-      const dist = radius * 2 + Math.sin(time * 2 + i) * radius
+    // Dreaming particles (orbiting thoughts)
+    for (let i = 0; i < 4; i++) {
+      const angle = time * 0.4 + (i * Math.PI * 2) / 4
+      const dist = radius * 2.5 + Math.sin(time * 1.5 + i * 0.8) * radius * 0.5
       const px = x + Math.cos(angle) * dist
       const py = y + Math.sin(angle) * dist
+      const particleSize = 2 + Math.sin(time * 2 + i) * 1
+
+      const pGradient = ctx.createRadialGradient(px, py, 0, px, py, particleSize * 2)
+      pGradient.addColorStop(0, `hsla(${hue + 60}, 70%, 70%, ${0.6 * brightness})`)
+      pGradient.addColorStop(1, `hsla(${hue + 60}, 70%, 70%, 0)`)
 
       ctx.beginPath()
-      ctx.arc(px, py, 3, 0, Math.PI * 2)
-      ctx.fillStyle = `hsla(${hue + 60}, 70%, 70%, 0.5)`
+      ctx.arc(px, py, particleSize * 2, 0, Math.PI * 2)
+      ctx.fillStyle = pGradient
       ctx.fill()
     }
   }
 
-  // Low energy
-  if (anima.energy < 20) {
+  if (anima.state === 'creating') {
+    // Creation sparkles
+    for (let i = 0; i < 6; i++) {
+      const angle = time * 2 + (i * Math.PI * 2) / 6
+      const dist = radius * 1.5 + Math.sin(time * 4 + i) * radius
+      const px = x + Math.cos(angle) * dist
+      const py = y + Math.sin(angle) * dist
+
+      ctx.beginPath()
+      ctx.arc(px, py, 1.5, 0, Math.PI * 2)
+      ctx.fillStyle = `hsla(${hue + 120}, 80%, 80%, ${0.7 * brightness})`
+      ctx.fill()
+    }
+  }
+
+  // LOW ENERGY warning ring
+  if (anima.energy < 25) {
+    const warningPulse = 0.4 + Math.sin(time * 4) * 0.3
     ctx.beginPath()
-    ctx.arc(x, y, radius * 1.5, 0, Math.PI * 2)
-    ctx.strokeStyle = `rgba(255, 100, 100, ${0.3 + Math.sin(time * 5) * 0.3})`
-    ctx.lineWidth = 1
+    ctx.arc(x, y, radius * 1.8, 0, Math.PI * 2)
+    ctx.strokeStyle = `rgba(255, 80, 80, ${warningPulse * brightness})`
+    ctx.lineWidth = 1.5
     ctx.stroke()
+  }
+
+  // EMOTION indicator (small dot above)
+  const emotionColors: Record<string, string> = {
+    joyful: '#4ade80', peaceful: '#34d399', curious: '#fbbf24',
+    anxious: '#f87171', angry: '#ef4444', creative: '#a855f7',
+    lonely: '#818cf8', affectionate: '#f472b6', hopeful: '#22d3ee',
+  }
+  const emotionColor = emotionColors[anima.emotion || 'neutral'] || '#94a3b8'
+
+  ctx.beginPath()
+  ctx.arc(x, y - radius - 5, 2.5, 0, Math.PI * 2)
+  ctx.fillStyle = emotionColor
+  ctx.globalAlpha = 0.8 * brightness
+  ctx.fill()
+  ctx.globalAlpha = 1
+}
+
+// ============================================================================
+// RESOURCE DRAWING
+// ============================================================================
+
+function drawResource(
+  ctx: CanvasRenderingContext2D,
+  resource: ResourceSnapshot,
+  scaleX: number,
+  scaleY: number,
+  offsetX: number,
+  offsetY: number,
+  time: number,
+  brightness: number
+) {
+  const x = (resource.position.x - offsetX) * scaleX
+  const y = (resource.position.y - offsetY) * scaleY
+  const size = (3 + resource.quantity * 0.5) * (resource.visual?.scale || 1)
+
+  const hue = resource.visual?.hue || 120
+  const sat = resource.visual?.saturation || 50
+  const light = (resource.visual?.lightness || 50) * brightness
+
+  // Glow for glowing resources
+  if (resource.visual?.glowing) {
+    const glowPulse = 1 + Math.sin(time * 2 + resource.position.x) * 0.2
+    const gradient = ctx.createRadialGradient(x, y, 0, x, y, size * 3 * glowPulse)
+    gradient.addColorStop(0, `hsla(${hue}, ${sat}%, ${light}%, 0.5)`)
+    gradient.addColorStop(0.5, `hsla(${hue}, ${sat}%, ${light}%, 0.2)`)
+    gradient.addColorStop(1, `hsla(${hue}, ${sat}%, ${light}%, 0)`)
+    ctx.fillStyle = gradient
+    ctx.beginPath()
+    ctx.arc(x, y, size * 3 * glowPulse, 0, Math.PI * 2)
+    ctx.fill()
+  }
+
+  // Resource shape
+  ctx.beginPath()
+  const shape = resource.visual?.shape || 'circle'
+  drawResourceShape(ctx, shape, x, y, size, time)
+  ctx.fillStyle = `hsla(${hue}, ${sat}%, ${light}%, 0.8)`
+  ctx.fill()
+  ctx.strokeStyle = `hsla(${hue}, ${sat}%, ${light + 20}%, 0.5)`
+  ctx.lineWidth = 1
+  ctx.stroke()
+}
+
+function drawResourceShape(
+  ctx: CanvasRenderingContext2D,
+  shape: string,
+  x: number,
+  y: number,
+  size: number,
+  time: number
+) {
+  switch (shape) {
+    case 'crystal':
+      // Hexagonal crystal
+      for (let i = 0; i < 6; i++) {
+        const angle = (i / 6) * Math.PI * 2 - Math.PI / 2
+        const r = i % 2 === 0 ? size : size * 0.6
+        if (i === 0) ctx.moveTo(x + Math.cos(angle) * r, y + Math.sin(angle) * r)
+        else ctx.lineTo(x + Math.cos(angle) * r, y + Math.sin(angle) * r)
+      }
+      ctx.closePath()
+      break
+    case 'blob':
+      // Organic blob
+      for (let i = 0; i <= 8; i++) {
+        const angle = (i / 8) * Math.PI * 2
+        const wobble = 1 + Math.sin(angle * 3 + time * 0.5) * 0.2
+        const r = size * wobble
+        if (i === 0) ctx.moveTo(x + Math.cos(angle) * r, y + Math.sin(angle) * r)
+        else ctx.lineTo(x + Math.cos(angle) * r, y + Math.sin(angle) * r)
+      }
+      ctx.closePath()
+      break
+    case 'star':
+      // Star shape
+      for (let i = 0; i < 10; i++) {
+        const angle = (i / 10) * Math.PI * 2 - Math.PI / 2
+        const r = i % 2 === 0 ? size : size * 0.5
+        if (i === 0) ctx.moveTo(x + Math.cos(angle) * r, y + Math.sin(angle) * r)
+        else ctx.lineTo(x + Math.cos(angle) * r, y + Math.sin(angle) * r)
+      }
+      ctx.closePath()
+      break
+    default:
+      ctx.arc(x, y, size, 0, Math.PI * 2)
+  }
+}
+
+// ============================================================================
+// WEATHER DRAWING
+// ============================================================================
+
+function drawWeather(
+  ctx: CanvasRenderingContext2D,
+  weather: WeatherSnapshot,
+  scaleX: number,
+  scaleY: number,
+  offsetX: number,
+  offsetY: number,
+  time: number,
+  brightness: number
+) {
+  const x = (weather.position.x - offsetX) * scaleX
+  const y = (weather.position.y - offsetY) * scaleY
+  const radius = weather.radius * scaleX
+
+  const weatherColors: Record<string, { hue: number; sat: number }> = {
+    rain: { hue: 210, sat: 60 },
+    wind: { hue: 200, sat: 20 },
+    crystal_shower: { hue: 280, sat: 70 },
+    energy_storm: { hue: 45, sat: 80 },
+    dream_fog: { hue: 270, sat: 50 },
+  }
+
+  const color = weatherColors[weather.type] || { hue: 200, sat: 40 }
+  const pulse = 1 + Math.sin(time + weather.position.x * 0.1) * 0.15
+
+  // Weather area gradient
+  const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius * pulse)
+  gradient.addColorStop(0, `hsla(${color.hue}, ${color.sat}%, 60%, ${0.2 * weather.intensity * brightness})`)
+  gradient.addColorStop(0.5, `hsla(${color.hue}, ${color.sat}%, 50%, ${0.1 * weather.intensity * brightness})`)
+  gradient.addColorStop(1, `hsla(${color.hue}, ${color.sat}%, 40%, 0)`)
+
+  ctx.fillStyle = gradient
+  ctx.beginPath()
+  ctx.arc(x, y, radius * pulse, 0, Math.PI * 2)
+  ctx.fill()
+
+  // Weather-specific particles
+  if (weather.type === 'rain' || weather.type === 'crystal_shower') {
+    for (let i = 0; i < 8; i++) {
+      const px = x + (Math.random() - 0.5) * radius * 2
+      const py = y + (Math.random() - 0.5) * radius * 2
+      const fallSpeed = (time * 50 + i * 100) % (radius * 2)
+
+      ctx.beginPath()
+      ctx.moveTo(px, py - radius + fallSpeed)
+      ctx.lineTo(px, py - radius + fallSpeed + 5)
+      ctx.strokeStyle = `hsla(${color.hue}, ${color.sat}%, 70%, ${0.4 * weather.intensity * brightness})`
+      ctx.lineWidth = 1
+      ctx.stroke()
+    }
   }
 }
 

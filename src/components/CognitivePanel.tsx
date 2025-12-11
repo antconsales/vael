@@ -78,7 +78,7 @@ export default function CognitivePanel({ animaId, animaName }: CognitivePanelPro
       setLoading(true)
       setError(null)
       try {
-        const res = await fetch(`/api/anima/${animaId}`)
+        const res = await fetch(`/api/world?anima=${animaId}&cognitive=${animaId}`)
         const data = await res.json()
         if (data.success && data.data.cognitive) {
           setCognitive(data.data.cognitive)

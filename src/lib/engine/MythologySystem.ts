@@ -430,7 +430,8 @@ export function tellMyth(
     myth.knownBy.add(listener.id)
   }
 
-  console.log(`[Mythology] ${teller.name} racconta "${myth.title}" a ${listener.name} (${understood ? 'capito' : 'non capito'})`)
+  // Log disabilitato per performance
+  // console.log(`[Mythology] ${teller.name} racconta "${myth.title}" a ${listener.name} (${understood ? 'capito' : 'non capito'})`)
 
   return telling
 }

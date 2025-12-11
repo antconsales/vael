@@ -28,8 +28,10 @@ import {
   WeatherEvent,
   BiomeCell,
   Morphology,
+  NEATGenome,
 } from '../types'
-import { WORLD, TIME, ZONES, BIRTH, SEASONS, CYCLES, USER_ACTIONS, ANIMA, PHYSICS } from './constants'
+import type { Artifact } from './ToolSystem'
+import { WORLD, TIME, ZONES, BIRTH, SEASONS, CYCLES, USER_ACTIONS, ANIMA, PHYSICS, RESOURCES, PERFORMANCE } from './constants'
 import {
   generateId,
   generateEraName,
@@ -40,6 +42,7 @@ import {
   randomInt,
   distance,
 } from './utils'
+import { SpatialHashGrid, rebuildSpatialGrid } from './SpatialHash'
 import {
   createPrimordialAnima,
   createChildAnima,
@@ -158,6 +161,11 @@ import {
   tickMemeticTree,
   getMemeStats,
 } from './MemeticTree'
+import {
+  updateArtifact,
+  getArtifactEffectsAt,
+  createInventory,
+} from './ToolSystem'
 
 // ============================================================================
 // FACTORY
@@ -243,6 +251,9 @@ export function createWorld(): WorldType {
     wastes: [],
     weather: [],
 
+    // Tool System
+    artifacts: [],
+
     availableEnergy: WORLD.TOTAL_WORLD_ENERGY,
 
     bounds: {
@@ -258,12 +269,53 @@ export function createWorld(): WorldType {
   }
 }
 
+// ============================================================================
+// PERFORMANCE HELPERS
+// ============================================================================
+
+type PerformanceTier = 'SMALL' | 'MEDIUM' | 'LARGE' | 'HUGE' | 'MASSIVE'
+
+/** Determina il tier di performance basato sulla popolazione */
+function getPerformanceTier(population: number): PerformanceTier {
+  const { POPULATION_TIERS } = PERFORMANCE
+  if (population < POPULATION_TIERS.SMALL) return 'SMALL'
+  if (population < POPULATION_TIERS.MEDIUM) return 'MEDIUM'
+  if (population < POPULATION_TIERS.LARGE) return 'LARGE'
+  if (population < POPULATION_TIERS.HUGE) return 'HUGE'
+  return 'MASSIVE'
+}
+
+/** Ottiene batch size per il tier */
+function getBatchSize(tier: PerformanceTier): number {
+  return PERFORMANCE.BATCH_SIZES[tier]
+}
+
+/** Ottiene frequenza Soul Systems per il tier */
+function getSoulFrequency(tier: PerformanceTier): number {
+  return PERFORMANCE.SOUL_FREQUENCY[tier]
+}
+
+/** Ottiene frequenza cognizione per il tier */
+function getCognitionFrequency(tier: PerformanceTier): number {
+  return PERFORMANCE.COGNITION_FREQUENCY[tier]
+}
+
+/** Esporta il tier corrente per uso nel rendering */
+export function getCurrentPerformanceTier(population: number): PerformanceTier {
+  return getPerformanceTier(population)
+}
+
+// ============================================================================
+// ZONE CREATION
+// ============================================================================
+
 /** Crea le zone del mondo */
 function createZones(): Zone[] {
   const w = WORLD.WIDTH
   const h = WORLD.HEIGHT
 
   return [
+    // Zone centrali esistenti
     {
       type: 'nexus',
       bounds: { x1: w * 0.1, y1: h * 0.35, x2: w * 0.35, y2: h * 0.65 },
@@ -283,6 +335,28 @@ function createZones(): Zone[] {
       type: 'peaks',
       bounds: { x1: w * 0.3, y1: h * 0.05, x2: w * 0.7, y2: h * 0.3 },
       modifiers: ZONES.peaks.modifiers,
+    },
+
+    // ZONE FRONTIERA - 4 angoli per espansione Game of Life style
+    {
+      type: 'frontier',
+      bounds: { x1: 0, y1: 0, x2: w * 0.15, y2: h * 0.2 },  // Top-Left
+      modifiers: ZONES.frontier.modifiers,
+    },
+    {
+      type: 'frontier',
+      bounds: { x1: w * 0.85, y1: 0, x2: w, y2: h * 0.2 },  // Top-Right
+      modifiers: ZONES.frontier.modifiers,
+    },
+    {
+      type: 'frontier',
+      bounds: { x1: 0, y1: h * 0.8, x2: w * 0.15, y2: h },  // Bottom-Left
+      modifiers: ZONES.frontier.modifiers,
+    },
+    {
+      type: 'frontier',
+      bounds: { x1: w * 0.85, y1: h * 0.8, x2: w, y2: h },  // Bottom-Right
+      modifiers: ZONES.frontier.modifiers,
     },
   ]
 }
@@ -358,10 +432,28 @@ export function tick(world: WorldType): { world: WorldType; events: WorldEvent[]
   )
 
   // Calcola scarsità: più Animae = meno energia disponibile per ciascuna
-  const livingCount = world.animae.filter(a => a.transcendedAtTick === null).length
+  const livingAnimae = world.animae.filter(a => a.transcendedAtTick === null)
+  const livingCount = livingAnimae.length
   const scarcityModifier = livingCount > 0
     ? Math.max(0.5, 1 - (livingCount / WORLD.MAX_POPULATION) * 0.5)
     : 1
+
+  // === PERFORMANCE SCALING: Tiered processing basato su popolazione ===
+  const perfTier = getPerformanceTier(livingCount)
+  const batchSize = getBatchSize(perfTier)
+  const soulFrequency = getSoulFrequency(perfTier)
+  const cognitionFrequency = getCognitionFrequency(perfTier)
+
+  // Calcola quale batch di Animae processare questo tick
+  const totalBatches = Math.ceil(livingCount / batchSize)
+  const currentBatch = newTick % Math.max(1, totalBatches)
+  const batchStart = currentBatch * batchSize
+  const batchEnd = Math.min(batchStart + batchSize, livingCount)
+
+  // Legacy compatibility
+  const isLargePopulation = livingCount > PERFORMANCE.POPULATION_TIERS.MEDIUM
+  const isHugePopulation = livingCount > PERFORMANCE.POPULATION_TIERS.LARGE
+  const skipExpensiveSystems = isHugePopulation && newTick % 3 !== 0
 
   // 3. Processa Animae
   let animae = [...world.animae]
@@ -373,12 +465,51 @@ export function tick(world: WorldType): { world: WorldType; events: WorldEvent[]
   let weather = [...(world.weather || [])]
   let bounds = { ...world.bounds }
 
+  // === SPATIAL HASH: Costruisci griglia per query O(1) ===
+  const spatialGrid = rebuildSpatialGrid(livingAnimae)
+
+  // === TIERED PROCESSING: Processa solo un batch di Animae per tick ===
+  // Le Animae viventi sono ordinate per indice, processiamo a rotazione
+  let livingIndex = 0
   for (let i = 0; i < animae.length; i++) {
     const anima = animae[i]
 
     // Skip se già trascesa
     if (anima.transcendedAtTick !== null) {
       transcended.push(anima)
+      continue
+    }
+
+    // BATCH PROCESSING: Solo le Animae nel batch corrente ricevono processing completo
+    const isInCurrentBatch = livingIndex >= batchStart && livingIndex < batchEnd
+    livingIndex++
+
+    // Se non nel batch, applica solo fisica base (posizione) senza cognizione
+    if (!isInCurrentBatch && perfTier !== 'SMALL') {
+      // Minimal processing: solo movimento base
+      const minimalPhysics = {
+        ...anima.physics,
+        velocity: {
+          x: anima.physics.velocity.x * 0.98,  // Attrito
+          y: anima.physics.velocity.y * 0.98,
+        },
+      }
+      let newX = anima.position.x + minimalPhysics.velocity.x
+      let newY = anima.position.y + minimalPhysics.velocity.y
+      // Wrap-around
+      const worldWidth = bounds.maxX - bounds.minX
+      const worldHeight = bounds.maxY - bounds.minY
+      if (newX < bounds.minX) newX = bounds.maxX - (bounds.minX - newX) % worldWidth
+      else if (newX > bounds.maxX) newX = bounds.minX + (newX - bounds.maxX) % worldWidth
+      if (newY < bounds.minY) newY = bounds.maxY - (bounds.minY - newY) % worldHeight
+      else if (newY > bounds.maxY) newY = bounds.minY + (newY - bounds.maxY) % worldHeight
+
+      animae[i] = {
+        ...anima,
+        position: { x: newX, y: newY },
+        physics: minimalPhysics,
+        age: anima.age + 1,
+      }
       continue
     }
 
@@ -555,8 +686,9 @@ export function tick(world: WorldType): { world: WorldType; events: WorldEvent[]
       continue
     }
 
-    // Trova Animae vicine
-    const nearby = findNearbyAnimae(updatedAnima, animae)
+    // Trova Animae vicine - ORA O(1) con Spatial Hash!
+    const nearbyFromGrid = spatialGrid.findNearbyExcluding(updatedAnima, 5)
+    const nearby = nearbyFromGrid as AnimaType[]
 
     // === COGNIZIONE AVANZATA: Processa il tick cognitivo ===
     // Ogni Anima "pensa" - aggiorna consapevolezza, curiosità, ToM, sogni
@@ -572,8 +704,8 @@ export function tick(world: WorldType): { world: WorldType; events: WorldEvent[]
 
     // === SOUL SYSTEMS: Processa sistemi "anima" per questa Anima ===
     // Legacy, conflitti, miti, scopo, effetto osservatore
-    // OTTIMIZZAZIONE: Solo ogni 5 tick per ridurre carico CPU
-    if (newTick % 5 === 0) {
+    // Usa soulFrequency calcolata dal tier di performance
+    if (!skipExpensiveSystems && newTick % soulFrequency === 0) {
       const soulResult = processSoulTick(updatedAnima, nearby, newTick)
       updatedAnima = soulResult.updatedAnima
     }
@@ -738,7 +870,7 @@ export function tick(world: WorldType): { world: WorldType; events: WorldEvent[]
 
   // Spawn risorse da meteo (pioggia, crystal shower, etc)
   const weatherSpawn = getWeatherResourceSpawn(weather)
-  if (weatherSpawn) {
+  if (weatherSpawn && resources.length < RESOURCES.MAX_TOTAL) {
     const spawnedResource = spawnResourceOfType(
       weatherSpawn.type,
       bounds,
@@ -748,80 +880,72 @@ export function tick(world: WorldType): { world: WorldType; events: WorldEvent[]
     resources.push(spawnedResource)
   }
 
+  // HARD CAP: limita risorse per evitare overflow memoria
+  if (resources.length > RESOURCES.MAX_TOTAL) {
+    resources = resources.slice(0, RESOURCES.MAX_TOTAL)
+  }
+
   // ============================================================================
   // 9.5 SISTEMI EMERGENTI: Pensieri, Cultura, Coscienza Collettiva, Arte, Memi
+  // OTTIMIZZAZIONE: Skip sistemi non essenziali con popolazioni enormi
   // ============================================================================
 
   // === PENSIERI LLM ===
-  // Genera pensieri per alcune Animae (non tutte per performance)
-  if (newTick % 10 === 0) {  // Ogni 10 ticks
+  // DISABILITATO per performance - i pensieri LLM sono troppo pesanti
+  // Decommentare solo se hai un LLM locale veloce
+  /*
+  if (!skipExpensiveSystems && newTick % 50 === 0) {  // Molto più raro
     const thinkingAnimae = animae
       .filter(a => a.transcendedAtTick === null && a.state !== 'resting')
-      .slice(0, 3)  // Max 3 animae pensano per tick
-
-    for (const anima of thinkingAnimae) {
-      const nearbyThinking = findNearbyAnimae(anima, animae)
-      const thoughtContext: ThoughtContext = {
-        anima,
-        nearbyAnimae: nearbyThinking,
-        currentZone: getZoneAt(anima.position),
-        recentEvents: anima.memories.slice(-3).map(m => m.type),
-        tick: newTick,
-      }
-
-      // Fire and forget - non blocchiamo il tick per LLM
-      // generateThought internamente chiama determineThoughtTrigger
-      generateThought(thoughtContext).then(thought => {
-          if (thought) {
-            events.push(createEvent(newTick, 'tick', {
-              type: 'anima_thought',
-              animaId: anima.id,
-              animaName: anima.name,
-              thought: thought.content,
-              emotion: thought.emotion,
-            }))
-          }
-        }).catch(() => {
-          // Ignora errori LLM
-        })
-    }
+      .slice(0, 1)  // Solo 1 anima pensa per tick
+    // ... resto del codice pensieri
   }
+  */
 
   // === SOUL SYSTEMS: Aggiornamenti periodici globali ===
-  // Mitologia, scopo esistenziale, effetto osservatore
-  updateSoulSystemsPeriodic(newTick)
+  // Frequenza dinamica basata su popolazione
+  const periodicFrequency = isHugePopulation ? 15 : (isLargePopulation ? 10 : 5)
+  if (!skipExpensiveSystems && newTick % periodicFrequency === 0) {
+    updateSoulSystemsPeriodic(newTick)
+  }
 
   // === CULTURA EMERGENTE ===
-  // Tick del sistema culturale
-  tickCulture(newTick)
+  // Skip con popolazioni enormi, frequenza ridotta con grandi popolazioni
+  if (!isHugePopulation && newTick % (isLargePopulation ? 3 : 1) === 0) {
+    tickCulture(newTick)
+  }
 
-  // Controlla se emergono rituali (ogni 20 ticks per performance)
-  if (newTick % 20 === 0) {
-    // Raggruppa Animae per zona
+  // Controlla se emergono rituali - MOLTO meno frequente
+  const ritualFrequency = isHugePopulation ? 100 : (isLargePopulation ? 50 : 20)
+  if (!skipExpensiveSystems && newTick % ritualFrequency === 0) {
+    // Raggruppa Animae per zona - usa cache se possibile
     const animaeByZone = new Map<string, AnimaType[]>()
-    for (const anima of animae.filter(a => a.transcendedAtTick === null)) {
+    const livingForZone = animae.filter(a => a.transcendedAtTick === null)
+    // OTTIMIZZAZIONE: Limita a max 50 animae per zona
+    for (const anima of livingForZone.slice(0, 200)) {
       const zone = getZoneAt(anima.position)
       if (!animaeByZone.has(zone)) {
         animaeByZone.set(zone, [])
       }
-      animaeByZone.get(zone)!.push(anima)
+      const zoneArr = animaeByZone.get(zone)!
+      if (zoneArr.length < 50) {
+        zoneArr.push(anima)
+      }
     }
 
     for (const [zone, zoneAnimae] of animaeByZone) {
-      if (zoneAnimae.length >= 3) {
-        // Trova glifi condivisi nel gruppo
+      if (zoneAnimae.length >= 3 && zoneAnimae.length <= 30) { // Skip zone troppo affollate
         const allGlyphs = new Set<string>()
-        for (const a of zoneAnimae) {
-          for (const g of a.vocabulary.known) {
+        // OTTIMIZZAZIONE: Limita glifi analizzati
+        for (const a of zoneAnimae.slice(0, 10)) {
+          for (const g of a.vocabulary.known.slice(0, 5)) {
             allGlyphs.add(g.id)
           }
         }
-        const sharedGlyphs = Array.from(allGlyphs).filter(glyphId =>
-          zoneAnimae.filter(a => a.vocabulary.known.some(g => g.id === glyphId)).length >= 2
-        )
+        const sharedGlyphs = Array.from(allGlyphs).slice(0, 10)
 
         const ritual = checkRitualDiscovery(
-          zoneAnimae.map(a => a.id),
+          zoneAnimae.slice(0, 10).map(a => a.id),
           zone,
           newTime.cycle,
           sharedGlyphs,
@@ -835,39 +959,35 @@ export function tick(world: WorldType): { world: WorldType; events: WorldEvent[]
             zone,
             participants: ritual.discoveredBy.length,
           }))
-
-          // Crea meme per il rituale
-          createMeme(
-            'tradition',
-            `Rituale: ${ritual.name}`,
-            zoneAnimae[0].id,
-            zoneAnimae[0].name,
-            newTick,
-            newTime.era,
-            zone,
-            { glyphs: sharedGlyphs }
-          )
         }
       }
     }
   }
 
   // === COSCIENZA COLLETTIVA ===
-  tickCollectiveConsciousness(newTick)
+  // Skip con popolazioni enormi
+  if (!isHugePopulation && newTick % (isLargePopulation ? 5 : 1) === 0) {
+    tickCollectiveConsciousness(newTick)
+  }
 
-  // Controlla eventi di sincronizzazione (ogni 30 ticks)
-  if (newTick % 30 === 0) {
+  // Controlla eventi di sincronizzazione - MOLTO meno frequente
+  const syncFrequency = isHugePopulation ? 150 : (isLargePopulation ? 60 : 30)
+  if (!skipExpensiveSystems && newTick % syncFrequency === 0 && livingCount < 200) {
+    // SKIP se troppi animae
     const animaeByZone = new Map<string, AnimaType[]>()
-    for (const anima of animae.filter(a => a.transcendedAtTick === null)) {
+    for (const anima of animae.filter(a => a.transcendedAtTick === null).slice(0, 100)) {
       const zone = getZoneAt(anima.position)
       if (!animaeByZone.has(zone)) {
         animaeByZone.set(zone, [])
       }
-      animaeByZone.get(zone)!.push(anima)
+      const zoneArr = animaeByZone.get(zone)!
+      if (zoneArr.length < 30) {
+        zoneArr.push(anima)
+      }
     }
 
     for (const [zone, zoneAnimae] of animaeByZone) {
-      if (zoneAnimae.length >= 3) {
+      if (zoneAnimae.length >= 3 && zoneAnimae.length <= 20) {
         const animaeData = zoneAnimae.map(a => ({
           id: a.id,
           position: a.position,
@@ -876,10 +996,8 @@ export function tick(world: WorldType): { world: WorldType; events: WorldEvent[]
           energy: a.energy,
         }))
 
-        // Aggiorna campo di coscienza della zona
         updateConsciousnessField(zone, animaeData)
 
-        // Controlla synchrony event
         const syncEvent = checkSynchronyEvent(animaeData, zone, newTick, newTime.era)
         if (syncEvent) {
           events.push(createEvent(newTick, 'mass_event', {
@@ -890,63 +1008,36 @@ export function tick(world: WorldType): { world: WorldType; events: WorldEvent[]
             intensity: syncEvent.intensity,
           }))
         }
-
-        // Controlla hive mind decision
-        const hiveMind = checkHiveMindDecision(
-          zoneAnimae.map(a => ({
-            id: a.id,
-            position: a.position,
-            state: a.state,
-            currentAction: a.state,
-          })),
-          zone,
-          newTick,
-          newTime.era
-        )
-
-        if (hiveMind) {
-          events.push(createEvent(newTick, 'mass_event', {
-            type: 'hive_mind_decision',
-            zone,
-            participants: hiveMind.participants.length,
-            insight: hiveMind.insight,
-          }))
-        }
-
-        // Controlla sogni condivisi (di notte)
-        if (newTime.cycle === 'night') {
-          const dreamers = zoneAnimae.filter(a => a.state === 'dreaming')
-          if (dreamers.length >= 2) {
-            const sharedDream = createSharedDream(
-              dreamers.map(d => ({
-                id: d.id,
-                name: d.name,
-                memories: d.memories,
-                vocabulary: d.vocabulary,
-              })),
-              newTick
-            )
-
-            if (sharedDream) {
-              events.push(createEvent(newTick, 'mass_event', {
-                type: 'shared_dream',
-                dreamers: sharedDream.dreamers.length,
-                theme: sharedDream.theme,
-                tone: sharedDream.emotionalTone,
-              }))
-            }
-          }
-        }
       }
     }
   }
 
   // === ALBERO MEMETICO ===
-  tickMemeticTree(newTick)
+  // OTTIMIZZAZIONE: Skip con popolazioni enormi
+  if (!isHugePopulation && newTick % (isLargePopulation ? 3 : 1) === 0) {
+    tickMemeticTree(newTick)
+  }
 
   // Rimuovi carrier per animae trascese
   for (const t of transcended) {
     removeCarrier(t.id)
+  }
+
+  // === TOOL SYSTEM: Aggiorna artefatti ===
+  let artifacts = [...(world.artifacts || [])]
+
+  // Ottieni animae viventi per artefatti (usa array già filtrato)
+  const livingForArtifacts = animae.filter(a => a.transcendedAtTick === null)
+
+  // OTTIMIZZAZIONE: Aggiorna artefatti meno frequentemente con grandi popolazioni
+  const artifactFrequency = isHugePopulation ? 10 : (isLargePopulation ? 5 : 1)
+  if (newTick % artifactFrequency === 0) {
+    artifacts = artifacts
+      .map(artifact => {
+        const creatorAlive = livingForArtifacts.some(a => a.id === artifact.creatorId)
+        return updateArtifact(artifact, livingForArtifacts, creatorAlive, newTick)
+      })
+      .filter(artifact => artifact.durability > 0)
   }
 
   // 10. Calcola statistiche (accumula nascite e trascendenze)
@@ -969,6 +1060,7 @@ export function tick(world: WorldType): { world: WorldType; events: WorldEvent[]
       resources,
       wastes,
       weather,
+      artifacts,
       availableEnergy,
       lastUpdated: Date.now(),
     },
@@ -1321,9 +1413,23 @@ function handleBirths(
   }
 
   // Soft cap riduce probabilità
-  const softCapModifier = animae.length >= WORLD.SOFT_CAP_POPULATION
-    ? 0.3
-    : 1.0
+  // POPULATION PRESSURE: curva graduale invece di step singolo
+  // 0-500: 100%, 500-600: 50%, 600-700: 25%, 700-800: 10%, >800: 2%
+  const pop = animae.length
+  const softCap = WORLD.SOFT_CAP_POPULATION // 500
+  const hardCap = WORLD.MAX_POPULATION // 800
+  let softCapModifier: number
+  if (pop < softCap) {
+    softCapModifier = 1.0
+  } else if (pop < softCap + 100) {
+    softCapModifier = 0.5
+  } else if (pop < softCap + 200) {
+    softCapModifier = 0.25
+  } else if (pop < hardCap) {
+    softCapModifier = 0.1
+  } else {
+    softCapModifier = 0.02 // Quasi impossibile sopra hard cap
+  }
 
   // Stagione modifica probabilità
   const seasonModifier = SEASONS[time.season].birthModifier
@@ -1855,6 +1961,8 @@ export function createWorldSnapshot(world: WorldType): {
       roughness: number
       warmth: number
     }
+    /** NEAT genome per visualizzazione rete neurale */
+    genome?: NEATGenome
   }[]
 } {
   return {
@@ -1878,34 +1986,50 @@ export function createWorldSnapshot(world: WorldType): {
       radius: w.radius,
       intensity: w.intensity,
     })),
+    // Animae con dati completi per rendering artistico (appendici, morfologia, etc)
+    // Il client usa LOD per decidere cosa disegnare basato su zoom level
     animae: world.animae
       .filter(a => a.transcendedAtTick === null)
       .map(a => ({
         id: a.id,
         name: a.name,
-        position: a.position,
+        position: { x: Math.round(a.position.x * 10) / 10, y: Math.round(a.position.y * 10) / 10 },
         depth: a.physics?.depth ?? 0,
-        energy: a.energy,
-        size: a.size,
-        hue: a.hue,
+        energy: Math.round(a.energy),
+        size: Math.round(a.size * 10) / 10,
+        hue: Math.round(a.hue),
         state: a.state,
         emotion: a.emotion,
         generation: a.generation,
         age: a.age,
+        // Morfologia per forme procedurali
         morphology: a.morphology,
+        // Body con appendici per rendering artistico
         body: a.body ? {
           appendages: a.body.appendages.map(app => ({
             type: app.type,
             category: app.category,
-            development: app.development,
-            position: app.position,
-            size: app.size,
-            hueShift: app.hueShift,
+            development: Math.round(app.development * 100) / 100,
+            position: Math.round(app.position * 100) / 100,
+            size: Math.round(app.size * 10) / 10,
+            hueShift: Math.round(app.hueShift),
             symmetric: app.symmetric,
             count: app.count,
-          })),
+          }))
         } : undefined,
-        voice: a.voice,
+        // Voice per audio procedurale
+        voice: a.voice ? {
+          baseFrequency: Math.round(a.voice.baseFrequency),
+          harmonics: a.voice.harmonics,
+          frequencyModulation: Math.round(a.voice.frequencyModulation * 100) / 100,
+          amplitudeModulation: Math.round(a.voice.amplitudeModulation * 100) / 100,
+          attackSpeed: Math.round(a.voice.attackSpeed * 100) / 100,
+          decaySpeed: Math.round(a.voice.decaySpeed * 100) / 100,
+          roughness: Math.round(a.voice.roughness * 100) / 100,
+          warmth: Math.round(a.voice.warmth * 100) / 100,
+        } : undefined,
+        // NEAT genome per visualizzazione rete neurale (opzionale, solo se richiesto)
+        genome: a.neatGenome,
       })),
   }
 }

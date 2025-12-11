@@ -24,6 +24,9 @@ let isInitialized = false
  * DEVE essere chiamato dopo un'interazione utente (click).
  */
 export function initAudioContext(): boolean {
+  // Skip on server-side (no window object)
+  if (typeof window === 'undefined') return false
+
   if (isInitialized && audioContext) return true
 
   try {

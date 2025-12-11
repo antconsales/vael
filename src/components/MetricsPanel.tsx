@@ -93,7 +93,7 @@ export default function MetricsPanel({ onClose }: MetricsPanelProps) {
 
   const fetchMetrics = useCallback(async () => {
     try {
-      const response = await fetch('/api/kronos/metrics')
+      const response = await fetch('/api/kronos?view=metrics')
       const data = await response.json()
 
       if (data.success) {

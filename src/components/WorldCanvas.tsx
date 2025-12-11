@@ -16,7 +16,7 @@
  * - CosmicEvents: Eclipse, aurora, nebula, star shower
  */
 
-import { useRef, useEffect, useCallback, useMemo } from 'react'
+import { useRef, useEffect, useCallback, useMemo, useState } from 'react'
 import { AnimaSnapshot, AnimaMorphology, AnimaAppendage, AnimaBody, Island, WorldBounds, ResourceSnapshot, WeatherSnapshot } from '@/hooks/useVael'
 import { LayerVisibility, getResourceCategory, RESOURCE_CATEGORIES } from './MapLegend'
 
@@ -64,6 +64,12 @@ const WRAP_THRESHOLD_Y = WORLD_HEIGHT / 2
 const DENSITY_GRID_SIZE = 8 // Dimensione celle griglia densità
 const DENSITY_DECAY = 0.98 // Quanto velocemente decade la densità (più vicino a 1 = più lento)
 const CLUSTER_THRESHOLD = 0.3 // Soglia per considerare un'area un cluster
+
+// Camera / Zoom constants
+const MIN_ZOOM = 0.5
+const MAX_ZOOM = 8
+const ZOOM_SPEED = 0.001
+const PAN_SPEED = 1
 
 // ============================================================================
 // INTERPOLATION STATE
@@ -150,6 +156,18 @@ export default function WorldCanvas({
   const cosmicManagerRef = useRef<CosmicEventManager>(createCosmicEventManager())
   const visualSignaturesRef = useRef<Map<string, VisualSignature>>(new Map())
 
+  // Camera state for infinite world navigation
+  const [zoom, setZoom] = useState(1)
+  const [panX, setPanX] = useState(0)
+  const [panY, setPanY] = useState(0)
+
+  // Camera ref for animation loop access
+  const cameraRef = useRef({ zoom: 1, panX: 0, panY: 0 })
+
+  // Drag state for panning
+  const isDraggingRef = useRef(false)
+  const lastMousePosRef = useRef({ x: 0, y: 0 })
+
   // Calcola dimensioni mondo dinamiche dai bounds
   const worldDimensions = useMemo(() => {
     const worldWidth = bounds.maxX - bounds.minX
@@ -216,7 +234,12 @@ export default function WorldCanvas({
     }
   }, [animae])
 
-  // Trova l'anima sotto il cursore
+  // Sync camera ref with state for animation loop access
+  useEffect(() => {
+    cameraRef.current = { zoom, panX, panY }
+  }, [zoom, panX, panY])
+
+  // Trova l'anima sotto il cursore (considering camera transform)
   const findAnimaAt = useCallback((x: number, y: number, canvas: HTMLCanvasElement) => {
     const rect = canvas.getBoundingClientRect()
     const scaleX = canvas.width / rect.width
@@ -225,9 +248,18 @@ export default function WorldCanvas({
     const canvasX = (x - rect.left) * scaleX
     const canvasY = (y - rect.top) * scaleY
 
+    // Get current camera state
+    const cam = cameraRef.current
+    const centerX = canvas.width / 2
+    const centerY = canvas.height / 2
+
+    // Reverse the camera transform to get world coordinates
+    const transformedX = (canvasX - centerX) / cam.zoom + centerX - cam.panX
+    const transformedY = (canvasY - centerY) / cam.zoom + centerY - cam.panY
+
     // Converti in coordinate mondo
-    const worldX = (canvasX / canvas.width) * WORLD_WIDTH
-    const worldY = (canvasY / canvas.height) * WORLD_HEIGHT
+    const worldX = (transformedX / canvas.width) * WORLD_WIDTH
+    const worldY = (transformedY / canvas.height) * WORLD_HEIGHT
 
     // Trova anima più vicina (entro raggio)
     const CLICK_RADIUS = 2
@@ -250,6 +282,9 @@ export default function WorldCanvas({
 
   // Handle click
   const handleClick = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
+    // Don't trigger click if we were dragging
+    if (isDraggingRef.current) return
+
     const canvas = canvasRef.current
     if (!canvas) return
 
@@ -258,6 +293,72 @@ export default function WorldCanvas({
       onAnimaClick(anima)
     }
   }, [findAnimaAt, onAnimaClick])
+
+  // Handle wheel zoom
+  const handleWheel = useCallback((e: React.WheelEvent<HTMLCanvasElement>) => {
+    e.preventDefault()
+    const delta = -e.deltaY * ZOOM_SPEED
+    setZoom(z => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z * (1 + delta))))
+  }, [])
+
+  // Handle mouse down for panning
+  const handleMouseDown = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
+    // Only pan with left mouse button or middle button
+    if (e.button !== 0 && e.button !== 1) return
+    isDraggingRef.current = false // Will be set to true on first move
+    lastMousePosRef.current = { x: e.clientX, y: e.clientY }
+  }, [])
+
+  // Handle mouse move for panning
+  const handleMouseMove = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (e.buttons === 0) return // No button pressed
+
+    const dx = e.clientX - lastMousePosRef.current.x
+    const dy = e.clientY - lastMousePosRef.current.y
+
+    // Set dragging flag if moved significantly
+    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+      isDraggingRef.current = true
+    }
+
+    lastMousePosRef.current = { x: e.clientX, y: e.clientY }
+
+    setPanX(x => x + dx * PAN_SPEED)
+    setPanY(y => y + dy * PAN_SPEED)
+  }, [])
+
+  // Handle mouse up
+  const handleMouseUp = useCallback(() => {
+    // Reset dragging state after a short delay to allow click handler to check it
+    setTimeout(() => {
+      isDraggingRef.current = false
+    }, 10)
+  }, [])
+
+  // Handle touch events for mobile
+  const handleTouchStart = useCallback((e: React.TouchEvent<HTMLCanvasElement>) => {
+    if (e.touches.length === 1) {
+      isDraggingRef.current = false
+      lastMousePosRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY }
+    }
+  }, [])
+
+  const handleTouchMove = useCallback((e: React.TouchEvent<HTMLCanvasElement>) => {
+    if (e.touches.length === 1) {
+      const dx = e.touches[0].clientX - lastMousePosRef.current.x
+      const dy = e.touches[0].clientY - lastMousePosRef.current.y
+
+      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+        isDraggingRef.current = true
+      }
+
+      lastMousePosRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY }
+
+      setPanX(x => x + dx * PAN_SPEED)
+      setPanY(y => y + dy * PAN_SPEED)
+    }
+    // TODO: Pinch to zoom with 2 fingers
+  }, [])
 
   // Aggiorna griglia densità con le posizioni attuali delle Animae
   const updateDensityGrid = useCallback(() => {
@@ -378,6 +479,13 @@ export default function WorldCanvas({
     ctx.fillStyle = '#0a0a0f'
     ctx.fillRect(0, 0, width, height)
 
+    // Apply camera transformation (zoom and pan)
+    const cam = cameraRef.current
+    ctx.save()
+    ctx.translate(width / 2, height / 2)
+    ctx.scale(cam.zoom, cam.zoom)
+    ctx.translate(-width / 2 + cam.panX, -height / 2 + cam.panY)
+
     // Usa dimensioni mondo dinamiche per zoom progressivo
     const worldW = worldDimensions.width
     const worldH = worldDimensions.height
@@ -420,6 +528,9 @@ export default function WorldCanvas({
     for (const field of environmentRef.current.fields) {
       drawEnergyField(ctx, field, scaleX, scaleY, time)
     }
+
+    // Draw frontier zones (corner glow for Game of Life expansion)
+    drawFrontierZones(ctx, worldW, worldH, scaleX, scaleY, worldDimensions.offsetX, worldDimensions.offsetY, time)
 
     // Draw currents (flowing lines)
     for (const current of environmentRef.current.currents) {
@@ -516,6 +627,9 @@ export default function WorldCanvas({
       drawCosmicEvent(ctx, event, width, height, time)
     }
 
+    // Restore camera transformation
+    ctx.restore()
+
     // Update time and tick
     timeRef.current += 0.016 // ~60fps
     tickRef.current += 1
@@ -568,8 +682,16 @@ export default function WorldCanvas({
     <canvas
       ref={canvasRef}
       onClick={handleClick}
-      className="w-full cursor-crosshair rounded-lg border border-white/10"
-      style={{ imageRendering: 'pixelated' }}
+      onWheel={handleWheel}
+      onMouseDown={handleMouseDown}
+      onMouseMove={handleMouseMove}
+      onMouseUp={handleMouseUp}
+      onMouseLeave={handleMouseUp}
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleMouseUp}
+      className="w-full cursor-grab active:cursor-grabbing rounded-lg border border-white/10"
+      style={{ imageRendering: 'pixelated', touchAction: 'none' }}
     />
   )
 }
@@ -736,7 +858,7 @@ function drawAnima(
   ctx.rotate(rotation)
 
   ctx.beginPath()
-  drawShape(ctx, morph.shapeType, radius, morph.vertices || 4, morph.irregularity || 0, time)
+  drawShape(ctx, morph.shapeType, radius, morph.vertices || 4, morph.irregularity || 0, time, morph.shapePoints, morph.fluidity)
   ctx.fillStyle = `hsla(${hue}, ${saturation}%, ${lightness}%, ${(morph.coreOpacity || 0.9) * depthOpacity})`
   ctx.fill()
 
@@ -868,15 +990,71 @@ function drawIsland(
 // SHAPE DRAWING FUNCTIONS
 // ============================================================================
 
+// ShapePoint for emergent shapes
+interface ShapePoint {
+  angle: number
+  radius: number
+  curvature: number
+}
+
+// Draw emergent shape from shape points using Bezier curves
+function drawEmergentShape(
+  ctx: CanvasRenderingContext2D,
+  shapePoints: ShapePoint[],
+  radius: number,
+  fluidity: number,
+  time: number
+) {
+  if (!shapePoints || shapePoints.length < 3) {
+    // Fallback to circle
+    ctx.arc(0, 0, radius, 0, Math.PI * 2)
+    return
+  }
+
+  // Calculate actual points with wave animation
+  const points = shapePoints.map((p, i) => {
+    const waveOffset = Math.sin(time * 2 + i * 0.5) * fluidity * 0.15
+    const r = (p.radius + waveOffset) * radius
+    return {
+      x: Math.cos(p.angle) * r,
+      y: Math.sin(p.angle) * r,
+      curve: p.curvature
+    }
+  })
+
+  // Draw using quadratic Bezier curves for smooth organic shape
+  ctx.moveTo(points[0].x, points[0].y)
+  for (let i = 0; i < points.length; i++) {
+    const curr = points[i]
+    const next = points[(i + 1) % points.length]
+    const midX = (curr.x + next.x) / 2
+    const midY = (curr.y + next.y) / 2
+    const cpX = midX + curr.curve * (next.y - curr.y) * 0.3
+    const cpY = midY - curr.curve * (next.x - curr.x) * 0.3
+    ctx.quadraticCurveTo(cpX, cpY, midX, midY)
+  }
+  ctx.closePath()
+}
+
 function drawShape(
   ctx: CanvasRenderingContext2D,
   shapeType: string,
   radius: number,
   vertices: number,
   irregularity: number,
-  time: number
+  time: number,
+  shapePoints?: ShapePoint[],
+  fluidity?: number
 ) {
   switch (shapeType) {
+    case 'emergent':
+      if (shapePoints && shapePoints.length >= 3) {
+        drawEmergentShape(ctx, shapePoints, radius, fluidity || 0.5, time)
+      } else {
+        ctx.arc(0, 0, radius, 0, Math.PI * 2)
+      }
+      break
+
     case 'circle':
       ctx.arc(0, 0, radius, 0, Math.PI * 2)
       break
@@ -1177,6 +1355,75 @@ function drawWave(
   ctx.stroke()
 }
 
+/**
+ * Disegna le zone frontiera agli angoli del mondo.
+ * Queste zone attraggono le Animae verso i bordi per l'espansione Game of Life.
+ */
+function drawFrontierZones(
+  ctx: CanvasRenderingContext2D,
+  worldW: number,
+  worldH: number,
+  scaleX: number,
+  scaleY: number,
+  offsetX: number,
+  offsetY: number,
+  time: number
+) {
+  const frontierZones = [
+    { x1: 0, y1: 0, x2: worldW * 0.15, y2: worldH * 0.2 },           // Top-Left
+    { x1: worldW * 0.85, y1: 0, x2: worldW, y2: worldH * 0.2 },      // Top-Right
+    { x1: 0, y1: worldH * 0.8, x2: worldW * 0.15, y2: worldH },      // Bottom-Left
+    { x1: worldW * 0.85, y1: worldH * 0.8, x2: worldW, y2: worldH }, // Bottom-Right
+  ]
+
+  const frontierPulse = 0.8 + Math.sin(time * 0.8) * 0.2
+  const frontierHue = 160 // Verde-turchese (frontiera = opportunità)
+
+  for (const frontier of frontierZones) {
+    const fx1 = (frontier.x1 - offsetX) * scaleX
+    const fy1 = (frontier.y1 - offsetY) * scaleY
+    const fx2 = (frontier.x2 - offsetX) * scaleX
+    const fy2 = (frontier.y2 - offsetY) * scaleY
+    const fw = fx2 - fx1
+    const fh = fy2 - fy1
+
+    // Skip if outside visible area
+    if (fw <= 0 || fh <= 0) continue
+
+    // Glow gradient from corner toward center
+    const centerX = (fx1 + fx2) / 2
+    const centerY = (fy1 + fy2) / 2
+    const maxDist = Math.sqrt(fw * fw + fh * fh)
+
+    const frontierGradient = ctx.createRadialGradient(
+      centerX, centerY, 0,
+      centerX, centerY, maxDist * 0.7
+    )
+    frontierGradient.addColorStop(0, `hsla(${frontierHue}, 60%, 40%, ${0.15 * frontierPulse})`)
+    frontierGradient.addColorStop(0.5, `hsla(${frontierHue}, 50%, 30%, ${0.08 * frontierPulse})`)
+    frontierGradient.addColorStop(1, `hsla(${frontierHue}, 40%, 20%, 0)`)
+
+    ctx.fillStyle = frontierGradient
+    ctx.fillRect(fx1, fy1, fw, fh)
+
+    // Small sparkles in frontier zones for visual interest
+    const sparkleCount = 3
+    for (let i = 0; i < sparkleCount; i++) {
+      const sparklePhase = (time * 0.5 + i * 2.1) % 3
+      if (sparklePhase < 1) {
+        const sx = fx1 + ((time * 17 + i * 31) % fw)
+        const sy = fy1 + ((time * 23 + i * 37) % fh)
+        const sparkleAlpha = (1 - sparklePhase) * 0.5
+
+        ctx.fillStyle = `hsla(${frontierHue + 20}, 70%, 70%, ${sparkleAlpha})`
+        ctx.beginPath()
+        ctx.arc(sx, sy, 2 + sparklePhase * 3, 0, Math.PI * 2)
+        ctx.fill()
+      }
+    }
+  }
+}
+
 // ============================================================================
 // COSMIC EVENTS DRAWING
 // ============================================================================
@@ -1413,7 +1660,7 @@ function drawEnhancedAnima(
   ctx.rotate(rotation)
 
   ctx.beginPath()
-  drawShape(ctx, morph.shapeType, radius, morph.vertices || 4, morph.irregularity || 0, time)
+  drawShape(ctx, morph.shapeType, radius, morph.vertices || 4, morph.irregularity || 0, time, morph.shapePoints, morph.fluidity)
   ctx.fillStyle = hslToString({ ...baseColor, a: morph.coreOpacity || 0.9 })
   ctx.fill()
 

@@ -30,6 +30,7 @@ import { generateId, randomBetween, randomChance, clamp } from './utils'
 
 /**
  * Genera le risorse iniziali per un mondo.
+ * Distribuzione bilanciata: centro + bordi + angoli per incoraggiare espansione Game of Life.
  */
 export function generateInitialResources(
   bounds: WorldBounds,
@@ -37,22 +38,154 @@ export function generateInitialResources(
   count: number = RESOURCES.INITIAL_COUNT
 ): Resource[] {
   const resources: Resource[] = []
+  const width = bounds.maxX - bounds.minX
+  const height = bounds.maxY - bounds.minY
 
-  for (let i = 0; i < count; i++) {
+  // 40% risorse al centro (come prima)
+  const centerCount = Math.floor(count * 0.4)
+  for (let i = 0; i < centerCount; i++) {
     const type = selectRandomMaterialType()
     const resource = createResource(type, bounds, tick)
+    if (!isTooClose(resources, resource.position)) {
+      resources.push(resource)
+    }
+  }
 
-    // Verifica spacing minimo
-    const tooClose = resources.some(r =>
-      distance(r.position, resource.position) < RESOURCES.MIN_SPACING
-    )
+  // 30% risorse ai bordi (NUOVE - per attirare le Animae verso l'esterno)
+  const borderCount = Math.floor(count * 0.3)
+  for (let i = 0; i < borderCount; i++) {
+    const type = selectRandomMaterialType()
+    const borderPosition = generateBorderPosition(bounds, width, height)
+    const resource = createResource(type, bounds, tick, borderPosition)
+    if (!isTooClose(resources, resource.position)) {
+      resources.push(resource)
+    }
+  }
 
-    if (!tooClose) {
+  // 20% risorse agli angoli (zone "frontier" - risorse rare e preziose)
+  const cornerCount = Math.floor(count * 0.2)
+  for (let i = 0; i < cornerCount; i++) {
+    // Agli angoli spawn risorse più rare (dreamEssence, crystalEnergy)
+    const type = selectFrontierMaterialType()
+    const cornerPosition = generateCornerPosition(bounds, width, height)
+    const resource = createResource(type, bounds, tick, cornerPosition)
+    // Risorse frontier sono più abbondanti per attirare le Animae
+    resource.quantity = Math.floor(resource.quantity * 1.5)
+    resource.maxQuantity = Math.floor(resource.maxQuantity * 1.5)
+    if (!isTooClose(resources, resource.position)) {
+      resources.push(resource)
+    }
+  }
+
+  // 10% sparse ovunque per varietà
+  const sparseCount = Math.floor(count * 0.1)
+  for (let i = 0; i < sparseCount; i++) {
+    const type = selectRandomMaterialType()
+    const resource = createResource(type, bounds, tick)
+    if (!isTooClose(resources, resource.position)) {
       resources.push(resource)
     }
   }
 
   return resources
+}
+
+/**
+ * Genera una posizione casuale lungo i bordi del mondo.
+ */
+function generateBorderPosition(bounds: WorldBounds, width: number, height: number): Vector2D {
+  const borderWidth = 8 // Spessore della zona bordo
+  const side = Math.floor(Math.random() * 4)
+
+  switch (side) {
+    case 0: // Top
+      return {
+        x: bounds.minX + randomBetween(borderWidth, width - borderWidth),
+        y: bounds.minY + randomBetween(2, borderWidth),
+      }
+    case 1: // Bottom
+      return {
+        x: bounds.minX + randomBetween(borderWidth, width - borderWidth),
+        y: bounds.maxY - randomBetween(2, borderWidth),
+      }
+    case 2: // Left
+      return {
+        x: bounds.minX + randomBetween(2, borderWidth),
+        y: bounds.minY + randomBetween(borderWidth, height - borderWidth),
+      }
+    case 3: // Right
+    default:
+      return {
+        x: bounds.maxX - randomBetween(2, borderWidth),
+        y: bounds.minY + randomBetween(borderWidth, height - borderWidth),
+      }
+  }
+}
+
+/**
+ * Genera una posizione negli angoli del mondo (zone frontier).
+ */
+function generateCornerPosition(bounds: WorldBounds, width: number, height: number): Vector2D {
+  const cornerSize = 12 // Dimensione area angolo
+  const corner = Math.floor(Math.random() * 4)
+
+  switch (corner) {
+    case 0: // Top-Left
+      return {
+        x: bounds.minX + randomBetween(3, cornerSize),
+        y: bounds.minY + randomBetween(3, cornerSize),
+      }
+    case 1: // Top-Right
+      return {
+        x: bounds.maxX - randomBetween(3, cornerSize),
+        y: bounds.minY + randomBetween(3, cornerSize),
+      }
+    case 2: // Bottom-Left
+      return {
+        x: bounds.minX + randomBetween(3, cornerSize),
+        y: bounds.maxY - randomBetween(3, cornerSize),
+      }
+    case 3: // Bottom-Right
+    default:
+      return {
+        x: bounds.maxX - randomBetween(3, cornerSize),
+        y: bounds.maxY - randomBetween(3, cornerSize),
+      }
+  }
+}
+
+/**
+ * Seleziona un tipo di materiale per le zone frontier (più preziosi).
+ */
+function selectFrontierMaterialType(): MaterialType {
+  const frontierWeights = {
+    dreamEssence: 30,
+    crystalEnergy: 25,
+    organic: 20,
+    liquid: 15,
+    quantumFlux: 10,
+  }
+
+  const total = Object.values(frontierWeights).reduce((sum, w) => sum + w, 0)
+  let random = Math.random() * total
+
+  for (const [type, weight] of Object.entries(frontierWeights)) {
+    random -= weight
+    if (random <= 0) {
+      return type as MaterialType
+    }
+  }
+
+  return 'dreamEssence'
+}
+
+/**
+ * Verifica se una posizione è troppo vicina alle risorse esistenti.
+ */
+function isTooClose(resources: Resource[], position: Vector2D): boolean {
+  return resources.some(r =>
+    distance(r.position, position) < RESOURCES.MIN_SPACING
+  )
 }
 
 /**
@@ -360,9 +493,25 @@ export function maybeSpawnResource(
   // Non spawnare se al limite
   if (resources.length >= maxResources) return null
 
-  // Probabilità bassa di spawn naturale
-  if (!randomChance(0.001)) return null
+  // Probabilità più alta di spawn per incoraggiare espansione
+  if (!randomChance(0.003)) return null
 
+  const width = bounds.maxX - bounds.minX
+  const height = bounds.maxY - bounds.minY
+
+  // 50% chance di spawnare ai bordi/frontiere per attirare Animae verso l'esterno
+  if (randomChance(0.5)) {
+    // Spawn frontier resource
+    const type = selectFrontierMaterialType()
+    const position = randomChance(0.5)
+      ? generateBorderPosition(bounds, width, height)
+      : generateCornerPosition(bounds, width, height)
+    const resource = createResource(type, bounds, tick, position)
+    resource.quantity = Math.floor(resource.quantity * 1.3) // Bonus quantità
+    return resource
+  }
+
+  // 50% spawn normale casuale
   const type = selectRandomMaterialType()
   return createResource(type, bounds, tick)
 }

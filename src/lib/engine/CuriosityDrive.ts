@@ -185,10 +185,11 @@ export function inheritCuriosityState(
 export function encodeLocation(position: Vector2D, zone: ZoneType): number[] {
   const zoneMap: Record<ZoneType, number> = {
     nexus: 0,
-    grove: 0.25,
-    depths: 0.5,
-    peaks: 0.75,
-    void: 1,
+    grove: 0.2,
+    depths: 0.4,
+    peaks: 0.6,
+    void: 0.8,
+    frontier: 1,  // Frontiera - zona di espansione ai bordi
   }
 
   return [

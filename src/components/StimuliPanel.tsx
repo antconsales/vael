@@ -63,14 +63,16 @@ export default function StimuliPanel({ onClose }: StimuliPanelProps) {
     setLastResult(null)
 
     try {
-      const response = await fetch('/api/kronos/stimuli', {
+      const response = await fetch('/api/kronos', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           type: selectedStimulus,
-          intensity,
-          position: position || { x: 40, y: 30 }, // Centro mondo se non specificato
-          radius: 20 + intensity * 30, // Raggio basato su intensità
+          params: {
+            intensity,
+            position: position || { x: 40, y: 30 }, // Centro mondo se non specificato
+            radius: 20 + intensity * 30, // Raggio basato su intensità
+          }
         }),
       })
 
@@ -93,10 +95,10 @@ export default function StimuliPanel({ onClose }: StimuliPanelProps) {
 
   const clearStimulus = useCallback(async (type: StimulusType) => {
     try {
-      await fetch('/api/kronos/stimuli', {
-        method: 'DELETE',
+      await fetch('/api/kronos', {
+        method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ type }),
+        body: JSON.stringify({ type: 'clear_stimulus', params: { stimulusType: type } }),
       })
       setActiveStimuli(activeStimuli.filter(s => s !== type))
     } catch (error) {

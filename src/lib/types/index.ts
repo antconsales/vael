@@ -22,7 +22,7 @@ export interface WorldBounds {
 }
 
 export type AnimaId = string
-export type ZoneType = 'nexus' | 'grove' | 'depths' | 'peaks' | 'void'
+export type ZoneType = 'nexus' | 'grove' | 'depths' | 'peaks' | 'void' | 'frontier'
 
 // ============================================================================
 // PERSONALITÀ - Il "DNA comportamentale" di ogni Anima
@@ -50,7 +50,7 @@ export interface Personality {
  * e determinano come l'Anima viene disegnata sul canvas.
  */
 export interface Morphology {
-  /** Tipo base della forma */
+  /** @deprecated - Ora tutte le forme sono 'emergent' */
   shapeType: ShapeType
   /** Numero di vertici/punti (3-12) */
   vertices: number
@@ -66,6 +66,17 @@ export interface Morphology {
   coreOpacity: number
   /** Pattern di colore secondario (variazione hue) */
   colorShift: number
+
+  // === NUOVI CAMPI PER FORME EMERGENTI ===
+
+  /** Punti che definiscono la forma - evolvono nel tempo */
+  shapePoints?: ShapePoint[]
+  /** Fluidità - quanto la forma ondeggia (0-1) */
+  fluidity?: number
+  /** Asimmetria - quanto i lati differiscono (0-1) */
+  asymmetry?: number
+  /** Complessità frattale - dettaglio dei bordi (0-1) */
+  fractalDepth?: number
 }
 
 // ============================================================================
@@ -334,13 +345,30 @@ export interface ForceField {
   turbulence: number
 }
 
+/**
+ * ShapePoint: un punto che definisce la forma in coordinate polari.
+ * La forma emerge dalla combinazione di questi punti.
+ */
+export interface ShapePoint {
+  /** Angolo in radianti (0-2π) */
+  angle: number
+  /** Raggio relativo (0.3-1.7, dove 1 = raggio base) */
+  radius: number
+  /** Curvatura locale (-1 concavo, 0 lineare, 1 convesso) */
+  curvature: number
+}
+
+/**
+ * @deprecated Mantenuto per retrocompatibilità, non più usato
+ */
 export type ShapeType =
-  | 'circle'    // Cerchio perfetto (primordiali)
-  | 'blob'      // Forma organica irregolare
-  | 'star'      // Stella con punte
-  | 'polygon'   // Poligono regolare
-  | 'flower'    // Forma a petali
-  | 'crystal'   // Forma geometrica angolare
+  | 'circle'
+  | 'blob'
+  | 'star'
+  | 'polygon'
+  | 'flower'
+  | 'crystal'
+  | 'emergent'  // Nuovo tipo: forma completamente emergente
 
 // ============================================================================
 // MEMORIA E RELAZIONI
@@ -745,6 +773,71 @@ export interface FitnessMetrics {
 }
 
 // ============================================================================
+// NEAT - NeuroEvolution of Augmenting Topologies
+// ============================================================================
+
+/** Tipo di nodo nella rete NEAT */
+export type NEATNodeType = 'input' | 'hidden' | 'output' | 'memory'
+
+/** Gene per un nodo NEAT */
+export interface NEATNodeGene {
+  id: number
+  type: NEATNodeType
+  activation: 'relu' | 'tanh' | 'sigmoid' | 'linear' | 'sin' | 'gaussian'
+  bias: number
+  // Per nodi memoria (LSTM-like semplificato)
+  memoryDecay?: number // Quanto velocemente dimentica (0-1)
+  memoryValue?: number // Valore corrente memorizzato
+}
+
+/** Gene per una connessione NEAT */
+export interface NEATConnectionGene {
+  innovationNumber: number // ID univoco per tracking storico
+  inNode: number
+  outNode: number
+  weight: number
+  enabled: boolean
+  // Per connessioni ricorrenti (memoria)
+  isRecurrent?: boolean
+}
+
+/** Genoma NEAT completo - IL CERVELLO CHE EVOLVE */
+export interface NEATGenome {
+  id: string
+  nodes: NEATNodeGene[]
+  connections: NEATConnectionGene[]
+  fitness: number
+  adjustedFitness: number
+  species: number
+  generation: number
+  // Statistiche runtime
+  totalActivations: number
+  avgReward: number
+  complexity: number // Misura della complessità topologica
+}
+
+/**
+ * STATO EMERGENTE - Non è definito a priori, EMERGE dalla rete neurale!
+ * - internalState: "emozioni" emergenti (3 dimensioni continue)
+ * - memory: cosa "ricorda" tra tick
+ * - signals: proto-linguaggio (4 segnali che altri possono percepire)
+ */
+export interface EmergentState {
+  // Stato interno (feedback loop - diventa "emozione" emergente)
+  internalState: [number, number, number]
+
+  // Memoria persistente (cosa "ricorda")
+  memory: [number, number]
+
+  // Segnali emessi (proto-linguaggio - altri Animae li percepiscono!)
+  signals: [number, number, number, number]
+
+  // Tracking per reward/fitness
+  lastActionSuccess: boolean
+  lastReward: number
+}
+
+// ============================================================================
 // ANIMA - L'entità centrale del mondo
 // ============================================================================
 
@@ -801,6 +894,27 @@ export interface Anima {
   fitness?: FitnessMetrics
   /** Contatore figli generati */
   offspringCount: number
+
+  // --- NEAT Brain (evoluzione topologica) ---
+  /** Genoma NEAT - il cervello che evolve strutturalmente */
+  neatGenome?: NEATGenome
+
+  // --- Tool System ---
+  /** Inventario di strumenti e materiali (imported separately to avoid circular deps) */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  inventory?: any
+
+  // --- EMERGENT STATE (stato che emerge dalla rete, NON hardcoded!) ---
+  /** Stato emergente: emozioni, memoria, segnali - tutto EMERGE dalla rete neurale */
+  emergentState?: EmergentState
+
+  // --- Tratti genetici (DNA comportamentale per NEAT) ---
+  /** 4 tratti continui [-1,1] che influenzano comportamento */
+  geneticTraits?: [number, number, number, number]
+
+  // --- Animazione (espressioni e pose controllate da NEAT) ---
+  /** Stato dell'animazione: espressioni, pose arti, pulsazione */
+  animationState?: AnimationState
 
   // --- Cognizione Avanzata (opzionale per backward compatibility) ---
   /** Stato cognitivo completo: coscienza, curiosità, linguaggio, sogni, ToM */
@@ -968,6 +1082,12 @@ export interface World {
     maxX: number
     maxY: number
   }
+
+  // --- TOOL SYSTEM ---
+
+  /** Artefatti creati dalle Animae (persistono nel mondo) */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  artifacts?: any[]
 }
 
 // ============================================================================
@@ -1222,6 +1342,87 @@ export interface EventLog {
 }
 
 // ============================================================================
+// ANIMAZIONE - Sistema di espressioni e pose controllate da NEAT
+// ============================================================================
+
+/**
+ * ExpressionState: stato delle espressioni "facciali" di un'Anima.
+ * Controllato dalla rete neurale NEAT per comportamenti emergenti.
+ */
+export interface ExpressionState {
+  /** Apertura occhi (0=chiusi, 1=aperti, >1=spalancati) */
+  eyeOpenness: number
+  /** Dimensione pupille (0=contratte, 1=normali, 2=dilatate) - indica interesse/paura */
+  pupilDilation: number
+  /** Curvatura bocca (-1=triste, 0=neutro, 1=felice) */
+  mouthCurve: number
+  /** Apertura bocca (0=chiusa, 1=aperta) */
+  mouthOpen: number
+  /** Posizione sopracciglia (-1=aggrottate, 0=neutre, 1=alzate) */
+  browPosition: number
+  /** Intensità dell'espressione globale (0-1) */
+  expressionIntensity: number
+}
+
+/**
+ * LimbPose: stato di una singola appendice/arto.
+ * L'angolo è relativo alla posizione base definita in Appendage.
+ */
+export interface LimbPose {
+  /** Offset angolare dalla posizione base (-π to π) */
+  angleOffset: number
+  /** Estensione dell'arto (0=retratto, 1=normale, 2=esteso) */
+  extension: number
+  /** Velocità di movimento (per animazione fluida) */
+  velocity: number
+  /** Curvatura dell'arto (-1=piegato interno, 0=dritto, 1=piegato esterno) */
+  bend: number
+}
+
+/**
+ * AnimationState: stato completo dell'animazione di un'Anima.
+ * Generato dalla rete NEAT ad ogni tick.
+ */
+export interface AnimationState {
+  /** Espressioni facciali */
+  expression: ExpressionState
+  /** Pose delle appendici (indexato per appendage index) */
+  limbPoses: LimbPose[]
+  /** Pulsazione del corpo (0-1, ritmo respirazione) */
+  bodyPulse: number
+  /** Rotazione del corpo (offset da heading) */
+  bodyRotation: number
+  /** Scala dinamica (per "gonfiamento" emotivo) */
+  bodyScale: number
+  /** Colore emotivo (shift hue temporaneo basato su emozione) */
+  emotionalHueShift: number
+  /** Tick dell'ultimo aggiornamento */
+  lastUpdateTick: number
+}
+
+/**
+ * Crea uno stato di animazione di default (neutro).
+ */
+export function createDefaultAnimationState(): AnimationState {
+  return {
+    expression: {
+      eyeOpenness: 1,
+      pupilDilation: 1,
+      mouthCurve: 0,
+      mouthOpen: 0,
+      browPosition: 0,
+      expressionIntensity: 0.5,
+    },
+    limbPoses: [],
+    bodyPulse: 0.5,
+    bodyRotation: 0,
+    bodyScale: 1,
+    emotionalHueShift: 0,
+    lastUpdateTick: 0,
+  }
+}
+
+// ============================================================================
 // COGNIZIONE AVANZATA - Tipi per i sistemi cognitivi
 // ============================================================================
 
@@ -1269,3 +1470,8 @@ export interface CognitiveStateRef {
   /** Ultimo tick di aggiornamento */
   lastTick: number
 }
+
+// ============================================================================
+// TOOL SYSTEM - Tipi importati da ToolSystem.ts per evitare dipendenze circolari
+// Per i tipi completi, importare direttamente da '@/lib/engine/ToolSystem'
+// ============================================================================

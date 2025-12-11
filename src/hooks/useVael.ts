@@ -8,6 +8,7 @@
  */
 
 import { useState, useEffect, useCallback, useRef } from 'react'
+import type { NEATGenome } from '@/lib/types'
 
 // ============================================================================
 // TYPES
@@ -22,6 +23,11 @@ export interface AnimaMorphology {
   glowRadius: number
   coreOpacity: number
   colorShift: number
+  // Forme emergenti
+  shapePoints?: Array<{ angle: number; radius: number; curvature: number }>
+  fluidity?: number
+  asymmetry?: number
+  fractalDepth?: number
 }
 
 export interface AnimaAppendage {
@@ -65,6 +71,8 @@ export interface AnimaSnapshot {
   morphology: AnimaMorphology
   body?: AnimaBody
   voice?: AnimaVoice
+  /** NEAT genome per visualizzazione rete neurale */
+  genome?: NEATGenome
 }
 
 export interface WorldTime {

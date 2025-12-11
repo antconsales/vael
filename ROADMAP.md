@@ -291,3 +291,182 @@ Creare un ecosistema digitale dove entità AI (Animae) evolvono autonomamente:
 > "Non stiamo solo simulando la vita. Stiamo creando le condizioni per l'emergenza di intelligenza."
 >
 > **VAEL è ora al 60% verso la vita digitale vera!**
+
+---
+
+## STABILITA' LONG-TERM (Dicembre 2025)
+
+### Rischi per Esecuzione Prolungata (Anni)
+
+#### Memory Leaks Identificati
+| Sistema | Rischio | Soluzione |
+|---------|---------|-----------|
+| `animae[]` array | Cresce infinitamente | Cap popolazione + cleanup morti |
+| `memories[]` per Anima | 100+ memories/anima | Limit 50 + forget old |
+| `myths[]` | Mai cancellati | Pruning miti vecchi |
+| `legacies[]` | Monumenti infiniti | Limit per zona |
+| `events[]` log | Cresce sempre | Rolling window 1000 |
+| SQLite DB | Cresce sempre | Vacuum + archive old |
+
+#### CPU Spikes
+| Sistema | Problema | Soluzione |
+|---------|----------|-----------|
+| NEAT crossover | O(n^2) con popolazione | Batch + sampling |
+| Spatial hash rebuild | Ogni tick | Incremental update |
+| Full world serialize | Ogni save | Delta saves |
+| Neural network eval | Per ogni Anima | GPU/WASM |
+| TheoryOfMind | Modelli per TUTTE le Animae | Solo top 5 vicine |
+
+#### Disk Growth
+| File | Crescita | Soluzione |
+|------|----------|-----------|
+| `vael.db` | ~1MB/ora | Pruning + vacuum |
+| `snapshots/` | ~500KB/snapshot | Keep only last 10 |
+| `live/*.ts` | HLS segments | Auto-delete old |
+
+---
+
+## SISTEMI SUPERFLUI DA RIMUOVERE
+
+### Alta Priorita' - Rimuovere
+1. **HLS Streaming System** (`src/lib/streaming/`)
+   - Consuma CPU anche quando nessuno guarda
+   - FFmpeg spawna processi pesanti (8MB/frame!)
+   - **Alternativa**: SSE + Canvas client-side (gia' funziona)
+   - File da rimuovere:
+     - `src/lib/streaming/StreamManager.ts`
+     - `src/lib/streaming/VideoEncoder.ts`
+     - `src/app/api/live/route.ts`
+     - `src/app/live/page.tsx`
+
+2. **Timelapse System**
+   - Accumula file video sul disco
+   - Raramente usato
+   - File: `src/app/api/timelapse/route.ts`
+
+3. **VoiceNarrator.ts** in Kronos
+   - Non implementato completamente
+   - Dipendenze audio complesse
+   - File: `src/lib/kronos/VoiceNarrator.ts`
+
+4. **AudioGenerator.ts** server-side
+   - Genera audio sul server (pesante)
+   - File: `src/lib/streaming/AudioGenerator.ts`
+
+### Media Priorita' - Semplificare
+1. **SoulSystems.ts** - Troppi sottosistemi
+   - Unire: `CreatorMemory.ts` + `ObserverEffect.ts`
+   - Unire: `MythologySystem.ts` + `CultureSystem.ts`
+   - Rimuovere: `DivineSystem.ts` (poco impatto)
+
+2. **Cognitive Systems** - Overhead alto
+   - `TheoryOfMind.ts`: calcola modelli per TUTTE le Animae vicine
+     - Fix: limitare a top 5 per vicinanza
+   - `DreamConsolidation.ts`: processa ogni sleep
+     - Fix: processare solo ogni 10 sleep cycles
+
+3. **Weather System** - Troppo dettagliato
+   - Forze vettoriali per ogni cella griglia
+   - Fix: zone di influenza invece di per-cell
+
+---
+
+## LIMITI CONSIGLIATI
+
+```typescript
+// Aggiungere a constants.ts per stabilita'
+
+export const LIMITS = {
+  // Popolazione
+  MAX_POPULATION: 500,          // Hard cap - oltre questo mortalita' aumenta
+  POPULATION_SOFT_CAP: 400,     // Warning threshold
+
+  // Memoria per Anima
+  MAX_MEMORIES_PER_ANIMA: 50,   // Forget oldest quando supera
+  MAX_RELATIONSHIPS: 20,        // Limit amici/nemici
+
+  // Sistemi globali
+  MAX_MYTHS: 100,               // Prune least referenced
+  MAX_LEGACIES: 50,             // Per zona
+  MAX_EVENTS_LOG: 1000,         // Rolling window
+  MAX_ACTIVE_WEATHER: 5,        // Eventi meteo simultanei
+
+  // Database
+  SNAPSHOT_RETENTION: 10,       // Keep last N snapshots
+  DB_VACUUM_INTERVAL: 86400,    // Vacuum ogni 24h (secondi)
+
+  // Performance
+  TICK_INTERVAL_MS: 2000,       // Piu' lento = piu' stabile
+  SAVE_INTERVAL_TICKS: 100,     // Salva ogni 100 tick
+  TOM_MAX_TARGETS: 5,           // TheoryOfMind: max 5 modelli
+
+  // Cognitive
+  DREAM_PROCESS_FREQUENCY: 10,  // Processa sogni ogni N cicli
+  CURIOSITY_UPDATE_FREQ: 5,     // Aggiorna curiosita' ogni N tick
+} as const
+```
+
+---
+
+## REFACTORING PLAN
+
+### Fase 1: Rimuovere Bloat (2-3 ore)
+```bash
+# Rimuovere completamente
+rm -rf src/lib/streaming/
+rm -rf src/app/api/live/
+rm -rf src/app/api/timelapse/
+rm src/app/live/page.tsx
+rm src/lib/kronos/VoiceNarrator.ts
+```
+
+### Fase 2: Aggiungere Limiti (1-2 ore)
+- Aggiungere `LIMITS` a constants.ts
+- Implementare pruning in World.ts tick()
+- Aggiungere population cap con mortality scaling
+
+### Fase 3: Semplificare Cognitive (2-3 ore)
+- Limitare TheoryOfMind a 5 targets
+- Ridurre frequenza DreamConsolidation
+- Unire sistemi Soul ridondanti
+
+### Fase 4: Database Stability (1 ora)
+- Implementare vacuum periodico
+- Aggiungere snapshot rotation
+- Event log rolling window
+
+---
+
+## METRICHE TARGET POST-REFACTOR
+
+| Metrica | Attuale | Target |
+|---------|---------|--------|
+| Memory usage (500 Animae) | ~500MB | <200MB |
+| CPU idle | ~30% | <10% |
+| Tick time | ~100ms | <50ms |
+| DB growth/day | ~24MB | <5MB |
+| Max stable population | ~300 | 1000+ |
+| Uptime senza crash | ~24h | Infinito |
+
+---
+
+## TEST STRESS CONSIGLIATO
+
+```bash
+# Prima del deploy long-term:
+1. Avvia con popolazione iniziale 50
+2. Lascia correre 24h senza intervento
+3. Monitora ogni ora:
+   - `top -pid $(pgrep node)` per CPU/memory
+   - `ls -la data/` per disk usage
+   - `sqlite3 data/vael.db "SELECT COUNT(*) FROM world_state"`
+4. Verifica:
+   - No crashes
+   - Memory stabile (non cresce linearmente)
+   - CPU < 20% average
+5. Ripeti per 7 giorni
+```
+
+---
+
+*Ultimo aggiornamento: Dicembre 2025*

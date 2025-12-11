@@ -2,16 +2,20 @@
  * API Route: /api/kronos
  *
  * GET: Ottiene lo stato del Director Kronos
- * - Camera state
- * - Narrative state
- * - Recent events
- * - Protagonists
+ * Query params:
+ *   - ?view=timeline - Timeline degli eventi
+ *   - ?view=metrics - Metriche dettagliate
+ *   - ?view=deep-zoom&id=animaId&level=N - Deep zoom su anima
+ *   - (default) - Overview completa
  *
- * PURE OBSERVATION - Non modifica la simulazione
+ * POST: Invia stimoli alla simulazione
+ *   - body: { type: 'stimulus_type', params: {...} }
+ *
+ * PURE OBSERVATION - Non modifica la simulazione (tranne POST stimuli)
  */
 
-import { NextResponse } from 'next/server'
-import { getFullWorldState, getRecentWorldEvents } from '@/lib/simulation'
+import { NextRequest, NextResponse } from 'next/server'
+import { getFullWorldState, getRecentWorldEvents, getAnimaDetails, getAnimaCognitiveState } from '@/lib/simulation'
 import {
   createDirector,
   createMuseumOfEras,
@@ -20,6 +24,7 @@ import {
   MuseumOfEras,
   AdoptionSystem,
 } from '@/lib/kronos'
+import { getAnimaSoulInfo } from '@/lib/engine/SoulSystems'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -57,7 +62,11 @@ function getAdoptionSystem(): AdoptionSystem {
   return globalThis.__kronos_adoption
 }
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const { searchParams } = new URL(request.url)
+  const view = searchParams.get('view')
+  const animaId = searchParams.get('id')
+  const level = parseInt(searchParams.get('level') || '1')
   try {
     const world = getFullWorldState()
     const recentEvents = getRecentWorldEvents(50)
@@ -88,65 +97,206 @@ export async function GET() {
     const directorState = director.getState()
     const museumState = museum.getState()
 
-    return NextResponse.json({
-      success: true,
-      data: {
-        // Director info
-        director: {
-          mode: directorState.mode,
-          lastTick: directorState.lastUpdateTick,
-        },
+    // Handle specific views
+    switch (view) {
+      case 'timeline': {
+        // Timeline view - events over time
+        const startTick = parseInt(searchParams.get('start') || '0')
+        const endTick = parseInt(searchParams.get('end') || String(world.time.tick))
 
-        // Camera
-        camera: directorState.camera,
+        return NextResponse.json({
+          success: true,
+          data: {
+            timeline: {
+              currentTick: world.time.tick,
+              events: directorState.events.filter(e =>
+                e.tick >= startTick && e.tick <= endTick
+              ).map(e => ({
+                id: e.id,
+                type: e.type,
+                importance: e.importance,
+                tick: e.tick,
+                narrated: e.narrated,
+              })),
+              eras: museumState.eras,
+              legends: museumState.legends.slice(0, 20),
+            },
+            timestamp: Date.now(),
+          },
+        })
+      }
 
-        // Narrative
-        narrative: {
-          currentText: directorState.narrative.currentText,
-          queueLength: directorState.narrative.textQueue.length,
-          historyLength: directorState.narrative.history.length,
-        },
+      case 'metrics': {
+        // Metrics view - detailed stats
+        return NextResponse.json({
+          success: true,
+          data: {
+            metrics: {
+              population: world.stats.population,
+              totalBirths: world.stats.totalBirths,
+              averageEnergy: world.stats.averageEnergy,
+              averageAge: world.stats.averageAge,
+              tick: world.time.tick,
+              cycle: world.time.cycle,
+            },
+            museum: museumState.statistics,
+            memory: {
+              populationRecords: directorState.worldMemory.populationRecords,
+              majorEventsCount: directorState.worldMemory.majorEvents.length,
+            },
+            timestamp: Date.now(),
+          },
+        })
+      }
 
-        // Recent events detected
-        events: directorState.events.slice(0, 10).map(e => ({
-          id: e.id,
-          type: e.type,
-          importance: e.importance,
-          tick: e.tick,
-          narrated: e.narrated,
-        })),
+      case 'deep-zoom': {
+        // Deep zoom on specific anima
+        if (!animaId) {
+          return NextResponse.json(
+            { success: false, error: 'animaId required for deep-zoom' },
+            { status: 400 }
+          )
+        }
 
-        // Current protagonists
-        protagonists: directorState.protagonists.slice(0, 5).map(p => ({
-          animaId: p.animaId,
-          role: p.role,
-          interestScore: p.interestScore,
-          reason: p.interestReason,
-        })),
+        const anima = getAnimaDetails(animaId)
+        if (!anima) {
+          return NextResponse.json(
+            { success: false, error: 'Anima not found' },
+            { status: 404 }
+          )
+        }
 
-        // Museum summary
-        museum: {
-          currentEra: museumState.currentEra,
-          totalEras: museumState.eras.length,
-          totalLegends: museumState.legends.length,
-          uniqueTraits: museumState.statistics.uniqueTraitsEvolved,
-          statistics: museumState.statistics,
-        },
+        const cognitive = getAnimaCognitiveState(animaId)
+        const soul = getAnimaSoulInfo(animaId)
 
-        // World memory
-        memory: {
-          firstAnima: directorState.worldMemory.firstAnima,
-          populationRecords: directorState.worldMemory.populationRecords,
-          majorEventsCount: directorState.worldMemory.majorEvents.length,
-        },
+        // Different detail levels
+        const data: Record<string, unknown> = {
+          level,
+          anima: {
+            id: anima.id,
+            name: anima.name,
+            position: anima.position,
+            state: anima.state,
+            energy: anima.energy,
+            age: anima.age,
+            generation: anima.generation,
+          },
+        }
 
-        timestamp: Date.now(),
-      },
-    })
+        if (level >= 2) {
+          data.personality = anima.personality
+          data.memories = anima.memories?.slice(-10)
+          data.relationships = anima.relationships
+          data.morphology = anima.morphology
+        }
+
+        if (level >= 3 && cognitive) {
+          data.cognitive = cognitive
+        }
+
+        if (level >= 4 && soul) {
+          data.soul = soul
+        }
+
+        return NextResponse.json({
+          success: true,
+          data: { ...data, timestamp: Date.now() },
+        })
+      }
+
+      default: {
+        // Default overview
+        return NextResponse.json({
+          success: true,
+          data: {
+            director: {
+              mode: directorState.mode,
+              lastTick: directorState.lastUpdateTick,
+            },
+            camera: directorState.camera,
+            narrative: {
+              currentText: directorState.narrative.currentText,
+              queueLength: directorState.narrative.textQueue.length,
+              historyLength: directorState.narrative.history.length,
+            },
+            events: directorState.events.slice(0, 10).map(e => ({
+              id: e.id,
+              type: e.type,
+              importance: e.importance,
+              tick: e.tick,
+              narrated: e.narrated,
+            })),
+            protagonists: directorState.protagonists.slice(0, 5).map(p => ({
+              animaId: p.animaId,
+              role: p.role,
+              interestScore: p.interestScore,
+              reason: p.interestReason,
+            })),
+            museum: {
+              currentEra: museumState.currentEra,
+              totalEras: museumState.eras.length,
+              totalLegends: museumState.legends.length,
+              uniqueTraits: museumState.statistics.uniqueTraitsEvolved,
+              statistics: museumState.statistics,
+            },
+            memory: {
+              firstAnima: directorState.worldMemory.firstAnima,
+              populationRecords: directorState.worldMemory.populationRecords,
+              majorEventsCount: directorState.worldMemory.majorEvents.length,
+            },
+            timestamp: Date.now(),
+          },
+        })
+      }
+    }
   } catch (error) {
     console.error('[KRONOS API] Error:', error)
     return NextResponse.json(
       { success: false, error: 'Failed to get Kronos state' },
+      { status: 500 }
+    )
+  }
+}
+
+// POST handler for stimuli
+export async function POST(request: NextRequest) {
+  try {
+    const body = await request.json()
+    const { type, params } = body
+
+    if (!type) {
+      return NextResponse.json(
+        { success: false, error: 'Stimulus type required' },
+        { status: 400 }
+      )
+    }
+
+    // Import the stimuli handler
+    const { applyStimulus } = await import('@/lib/engine/Stimuli')
+
+    // applyStimulus(type, intensity, options) returns boolean
+    const applied = applyStimulus(
+      type,
+      params?.intensity,
+      {
+        position: params?.position,
+        radius: params?.radius,
+        duration: params?.duration,
+      }
+    )
+
+    return NextResponse.json({
+      success: true,
+      data: {
+        applied,
+        type,
+        timestamp: Date.now(),
+      },
+    })
+  } catch (error) {
+    console.error('[KRONOS API] Stimulus error:', error)
+    return NextResponse.json(
+      { success: false, error: 'Failed to apply stimulus' },
       { status: 500 }
     )
   }

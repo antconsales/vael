@@ -152,7 +152,7 @@ export function detectPotentialConflict(
   // Probabilità finale
   conflictChance = Math.max(0, Math.min(conflictChance, 0.8))
 
-  if (Math.random() < conflictChance * 0.1) {  // Base 10% della probabilità calcolata
+  if (Math.random() < conflictChance * 0.02) {  // Ridotto da 10% a 2% per performance
     return {
       conflict: true,
       cause: likelyCause,
@@ -211,7 +211,8 @@ export function startConflict(
     }
   }
 
-  console.log(`[Conflict] Nuovo conflitto: ${anima1.name} vs ${anima2.name} (${cause})`)
+  // Log disabilitato per performance
+  // console.log(`[Conflict] Nuovo conflitto: ${anima1.name} vs ${anima2.name} (${cause})`)
 
   return conflict
 }

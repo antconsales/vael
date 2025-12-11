@@ -31,6 +31,7 @@ import {
   GlyphMeaning,
   Morphology,
   ShapeType,
+  ShapePoint,
   Body,
   BiomeType,
   PhysicsState,
@@ -43,7 +44,7 @@ import {
   QBrain,
   FitnessMetrics,
 } from '../types'
-import { ANIMA, LEARNING, ZONES, METABOLISM } from './constants'
+import { ANIMA, LEARNING, ZONES, METABOLISM, WORLD } from './constants'
 import {
   createQBrain,
   createQState,
@@ -61,6 +62,20 @@ import {
   encodeInput as neuralEncodeInput,
   NeuralAction,
 } from './NeuralBrain'
+import {
+  createMinimalGenome,
+  createEmergentState,
+  forwardNEAT,
+  decodeNEATOutputs,
+  interpretNEATDecision,
+  crossover as neatCrossover,
+  mutateStructure,
+  mutateWeights,
+  encodeAnimaForNEAT,
+  type NEATGenome,
+  type EmergentState,
+  type NearbyAnimaInfo,
+} from './NEATEvolution'
 import {
   generatePrimordialBody,
   generateChildBody,
@@ -251,6 +266,21 @@ export function createPrimordialAnima(tick: number): AnimaType {
     fitness: generateInitialFitness(tick),
     offspringCount: 0,
 
+    // NEAT: Il cervello che evolve - NESSUN PALETTO!
+    // La topologia della rete neurale si modifica di generazione in generazione
+    neatGenome: createMinimalGenome(),
+
+    // STATO EMERGENTE: emozioni, memoria, segnali - TUTTO emerge dalla rete!
+    emergentState: createEmergentState(),
+
+    // TRATTI GENETICI: DNA comportamentale (4 valori continui [-1,1])
+    geneticTraits: [
+      Math.random() * 2 - 1,  // Trait 1: aggressività/passività
+      Math.random() * 2 - 1,  // Trait 2: socialità/isolamento
+      Math.random() * 2 - 1,  // Trait 3: esplorazione/conservazione
+      Math.random() * 2 - 1,  // Trait 4: reattività/calma
+    ] as [number, number, number, number],
+
     state: 'awake',
     emotion: 'curious',
     age: 0,
@@ -393,6 +423,16 @@ export function createChildAnima(
     fitness: generateInitialFitness(tick),
     offspringCount: 0,
 
+    // NEAT: Evoluzione topologica del cervello!
+    // Il figlio eredita struttura+pesi dai genitori con crossover e mutazioni
+    neatGenome: inheritNEATGenome(parent, otherParent, generation),
+
+    // STATO EMERGENTE: nuovo stato fresco per il figlio
+    emergentState: createEmergentState(),
+
+    // TRATTI GENETICI: ereditati dai genitori con mutazioni
+    geneticTraits: inheritGeneticTraits(parent, otherParent),
+
     state: 'awake',
     emotion: 'curious',
     age: 0,
@@ -467,14 +507,307 @@ export function decideAction(
     return { action: { type: 'rest' }, updatedAnima: anima }
   }
 
-  // Se ha rete neurale, usala per decisioni emergenti con learning!
+  // PRIORITÀ 1: NEAT - Il cervello che evolve senza paletti!
+  // Comportamento 100% emergente dalla rete che evolve topologicamente
+  if (anima.neatGenome) {
+    return decideWithNEAT(anima, nearbyAnimae, currentZone, currentCycle || 'day', currentTick)
+  }
+
+  // PRIORITÀ 2: Neural Network legacy (per Animae vecchie senza NEAT)
   if (brain.neuralNetwork) {
     return decideWithNeuralNetwork(anima, nearbyAnimae, currentZone, currentCycle || 'day', cognitiveModifiers)
   }
 
-  // Fallback al sistema legacy se non c'è rete neurale
+  // Fallback al sistema legacy se non c'è nessuna rete
   const action = decideLegacy(anima, nearbyAnimae, currentZone, personality, brain, energy)
   return { action, updatedAnima: anima }
+}
+
+// ============================================================================
+// GAME OF LIFE EXPANSION - ATTRAZIONE VERSO LE FRONTIERE
+// ============================================================================
+
+/**
+ * Calcola il vettore di attrazione verso la frontiera più vicina.
+ * Usato quando la densità locale è alta per incoraggiare l'espansione.
+ *
+ * Le frontiere sono ai 4 angoli del mondo:
+ * - Top-Left: (0, 0)
+ * - Top-Right: (W, 0)
+ * - Bottom-Left: (0, H)
+ * - Bottom-Right: (W, H)
+ */
+function calculateFrontierAttraction(position: Vector2D, crowdDensity: number): Vector2D {
+  const W = WORLD.WIDTH
+  const H = WORLD.HEIGHT
+
+  // Centri delle zone frontiera
+  const frontiers = [
+    { x: W * 0.075, y: H * 0.1 },   // Top-Left center
+    { x: W * 0.925, y: H * 0.1 },   // Top-Right center
+    { x: W * 0.075, y: H * 0.9 },   // Bottom-Left center
+    { x: W * 0.925, y: H * 0.9 },   // Bottom-Right center
+  ]
+
+  // Trova la frontiera più vicina
+  let closestFrontier = frontiers[0]
+  let minDist = Infinity
+
+  for (const frontier of frontiers) {
+    const dx = frontier.x - position.x
+    const dy = frontier.y - position.y
+    const dist = Math.sqrt(dx * dx + dy * dy)
+    if (dist < minDist) {
+      minDist = dist
+      closestFrontier = frontier
+    }
+  }
+
+  // Calcola il vettore direzione normalizzato
+  const dx = closestFrontier.x - position.x
+  const dy = closestFrontier.y - position.y
+  const len = Math.sqrt(dx * dx + dy * dy)
+
+  if (len < 0.1) {
+    // Già nella frontiera, movimento casuale leggero
+    return {
+      x: (Math.random() - 0.5) * 0.5,
+      y: (Math.random() - 0.5) * 0.5,
+    }
+  }
+
+  // Direzione normalizzata verso la frontiera
+  // Più lontano = più forte l'attrazione (incentiva migrazione a lunga distanza)
+  const distanceFactor = Math.min(1, minDist / (W * 0.5))
+
+  return {
+    x: (dx / len) * distanceFactor,
+    y: (dy / len) * distanceFactor,
+  }
+}
+
+// ============================================================================
+// NEAT DECISION MAKING - SISTEMA COMPLETAMENTE EMERGENTE!
+// ============================================================================
+
+/**
+ * NEAT Decision Making - IL CERVELLO COMPLETAMENTE EMERGENTE!
+ *
+ * 29 INPUT: stato interno, tratti genetici, ambiente, percezione sociale, memoria
+ * 18 OUTPUT: azioni fisiche, azioni sociali, segnali (proto-linguaggio!), stato interno, memoria
+ *
+ * TUTTO emerge dalla rete che evolve - ZERO hardcoding comportamentale!
+ * La selezione naturale farà emergere comportamenti intelligenti.
+ *
+ * Il comportamento è 100% determinato dalla rete neurale che EVOLVE:
+ * - La topologia (struttura) della rete cambia tra generazioni
+ * - Nuovi neuroni nascono spontaneamente
+ * - Nuove connessioni si formano
+ * - I pesi si ottimizzano tramite selezione naturale
+ */
+function decideWithNEAT(
+  anima: AnimaType,
+  nearbyAnimae: AnimaType[],
+  zone: ZoneType,
+  cycle: 'dawn' | 'day' | 'dusk' | 'night',
+  tick: number
+): { action: AnimaAction; updatedAnima: AnimaType } {
+  const genome = anima.neatGenome!
+
+  // Inizializza emergentState se non esiste
+  const emergentState: EmergentState = anima.emergentState || createEmergentState()
+  const geneticTraits = anima.geneticTraits || [0, 0, 0, 0] as [number, number, number, number]
+
+  // === PERCEZIONE SOCIALE: trova l'Anima più vicina ===
+  let nearestInfo: NearbyAnimaInfo | null = null
+  let crowdDensity = 0
+  let avgCrowdSignal = 0
+
+  if (nearbyAnimae.length > 0) {
+    // Ordina per distanza
+    const sortedNearby = nearbyAnimae
+      .map(other => {
+        const dx = other.position.x - anima.position.x
+        const dy = other.position.y - anima.position.y
+        return { anima: other, distance: Math.sqrt(dx * dx + dy * dy) }
+      })
+      .sort((a, b) => a.distance - b.distance)
+
+    const nearest = sortedNearby[0]
+    const otherEmergent = nearest.anima.emergentState || createEmergentState()
+
+    // Controlla parentela (condividono un antenato tramite lineage?)
+    // lineage è un array di AnimaId (fino a 3 generazioni di antenati)
+    const animaLineage = anima.lineage || []
+    const otherLineage = nearest.anima.lineage || []
+    const isKin = animaLineage.includes(nearest.anima.id) ||
+                  otherLineage.includes(anima.id) ||
+                  animaLineage.some((p: string) => otherLineage.includes(p))
+
+    nearestInfo = {
+      distance: nearest.distance,
+      energy: nearest.anima.energy,
+      signals: otherEmergent.signals,
+      isKin: isKin
+    }
+
+    // Crowd metrics
+    crowdDensity = Math.min(1, nearbyAnimae.length / 10)
+    avgCrowdSignal = nearbyAnimae.reduce((sum, other) => {
+      const otherSignals = other.emergentState?.signals || [0, 0, 0, 0]
+      return sum + otherSignals.reduce((s, v) => s + Math.abs(v), 0) / 4
+    }, 0) / nearbyAnimae.length
+  }
+
+  // === ENCODE 29 INPUT per la rete NEAT ===
+  const hunger = anima.metabolism?.hunger ?? 0.5
+
+  // Converti zone (stringa) e cycle in valori numerici
+  // ZoneType è: 'nexus' | 'grove' | 'depths' | 'peaks' | 'void' | 'frontier'
+  const zoneMap: Record<string, { type: number; resource: number; danger: number }> = {
+    nexus: { type: 1.0, resource: 0.8, danger: 0.1 },      // Centro spirituale, ricco, sicuro
+    grove: { type: 0.8, resource: 0.7, danger: 0.2 },      // Fertile, rigoglioso
+    depths: { type: 0.3, resource: 0.3, danger: 0.7 },     // Profondità, pericoloso
+    peaks: { type: 0.6, resource: 0.4, danger: 0.5 },      // Vette, risorse moderate
+    void: { type: 0.1, resource: 0.1, danger: 0.9 },       // Vuoto, pochissime risorse
+    frontier: { type: 0.7, resource: 0.6, danger: 0.3 },   // Frontiera - opportunità, risorse, basso rischio
+  }
+  const zoneInfo = zoneMap[zone] || { type: 0.5, resource: 0.5, danger: 0.5 }
+  const zoneTypeNum = zoneInfo.type
+  const resourceNearby = zoneInfo.resource
+  const dangerLevel = zoneInfo.danger
+  const cycleNum = cycle === 'dawn' ? 0.25 : cycle === 'day' ? 0.5 : cycle === 'dusk' ? 0.75 : 0.0
+
+  const inputs = encodeAnimaForNEAT(
+    anima.energy,                          // energy
+    hunger,                                 // hunger
+    anima.age,                             // age
+    ANIMA.MAX_AGE,                         // maxAge
+    geneticTraits,                         // traits
+    zoneTypeNum,                           // zoneType
+    resourceNearby,                        // resourceNearby
+    dangerLevel,                           // dangerLevel
+    cycleNum,                              // cyclePhase
+    nearestInfo,                           // nearestAnima
+    crowdDensity,                          // crowdDensity
+    avgCrowdSignal,                        // avgCrowdSignal
+    emergentState,                         // emergentState
+    false,                                 // observerPresent
+    tick % 100 / 100                       // tickMod (normalized 0-1)
+  )
+
+  // === FORWARD PASS attraverso la rete evoluta ===
+  const { outputs } = forwardNEAT(genome, inputs)
+
+  // === DECODE 18 OUTPUT in decisioni emergenti ===
+  const decision = decodeNEATOutputs(outputs)
+
+  // === INTERPRETA la decisione (winner-take-all + thresholds) ===
+  const interpretation = interpretNEATDecision(decision, emergentState)
+
+  // === CONVERTI in AnimaAction ===
+  let action: AnimaAction
+
+  switch (interpretation.action) {
+    case 'move':
+      // === GAME OF LIFE EXPANSION: Quando la densità è alta, attrai verso le frontiere ===
+      let moveX = decision.moveX
+      let moveY = decision.moveY
+
+      if (crowdDensity > 0.4) {
+        // Calcola direzione verso la frontiera più vicina
+        const frontierAttraction = calculateFrontierAttraction(anima.position, crowdDensity)
+        // Blend: più alta la densità, più forte l'attrazione verso la frontiera
+        const attractionStrength = Math.min(0.7, (crowdDensity - 0.4) * 2)
+        moveX = moveX * (1 - attractionStrength) + frontierAttraction.x * attractionStrength
+        moveY = moveY * (1 - attractionStrength) + frontierAttraction.y * attractionStrength
+      }
+
+      action = {
+        type: 'move',
+        direction: { x: moveX, y: moveY }
+      }
+      break
+
+    case 'rest':
+    case 'idle':
+      action = { type: 'rest' }
+      break
+
+    case 'eat':
+      // "eat" diventa "explore" per cercare risorse (senza direction)
+      action = { type: 'explore' }
+      break
+
+    case 'reproduce':
+      action = { type: 'create' }
+      break
+
+    case 'approach':
+      if (nearbyAnimae.length > 0) {
+        // Avvicinati al più vicino
+        const target = nearbyAnimae[0]
+        action = { type: 'socialize', targetId: target.id }
+      } else {
+        // Nessuno da avvicinare, muoviti
+        action = { type: 'move', direction: { x: decision.moveX, y: decision.moveY } }
+      }
+      break
+
+    case 'avoid':
+      if (nearbyAnimae.length > 0) {
+        action = { type: 'flee', fromId: nearbyAnimae[0].id }
+      } else {
+        action = { type: 'rest' }
+      }
+      break
+
+    case 'share':
+      if (nearbyAnimae.length > 0) {
+        // Condividi = socializza con interazione positiva
+        action = { type: 'socialize', targetId: nearbyAnimae[0].id }
+      } else {
+        action = { type: 'rest' }
+      }
+      break
+
+    case 'attack':
+      if (nearbyAnimae.length > 0) {
+        // L'attacco per ora è flee (scappa come comportamento aggressivo inverso)
+        // In futuro potrebbe essere un'azione separata
+        action = { type: 'flee', fromId: nearbyAnimae[0].id }
+      } else {
+        action = { type: 'rest' }
+      }
+      break
+
+    default:
+      action = { type: 'rest' }
+  }
+
+  // === AGGIORNA STATO EMERGENTE (feedback loop!) ===
+  const newEmergentState: EmergentState = {
+    internalState: decision.newInternalState,
+    memory: decision.newMemory,
+    signals: decision.signals,
+    lastActionSuccess: emergentState.lastActionSuccess, // Sarà aggiornato dopo l'esecuzione
+    lastReward: emergentState.lastReward
+  }
+
+  // === AGGIORNA IL GENOMA ===
+  const updatedGenome: NEATGenome = {
+    ...genome,
+    totalActivations: genome.totalActivations + 1,
+  }
+
+  // === RITORNA L'ANIMA AGGIORNATA ===
+  const updatedAnima: AnimaType = {
+    ...anima,
+    neatGenome: updatedGenome,
+    emergentState: newEmergentState,
+  }
+
+  return { action, updatedAnima }
 }
 
 /**
@@ -1179,7 +1512,105 @@ function determineBondType(a1: AnimaType, a2: AnimaType): BondType {
 // MORFOLOGIA - DNA visivo delle Animae
 // ============================================================================
 
+// @deprecated - Non più usato, forme ora sono emergenti
 const SHAPE_TYPES: ShapeType[] = ['circle', 'blob', 'star', 'polygon', 'flower', 'crystal']
+
+/**
+ * Genera punti forma emergenti basati sulla rete neurale.
+ * Ogni anima ha una forma UNICA che emerge dalla sua identità neurale!
+ */
+function generateEmergentShapePoints(
+  numPoints: number,
+  chaos: number,
+  asymmetry: number,
+  seed?: number[]
+): ShapePoint[] {
+  const points: ShapePoint[] = []
+  const baseAngleStep = (Math.PI * 2) / numPoints
+
+  for (let i = 0; i < numPoints; i++) {
+    const baseAngle = i * baseAngleStep
+
+    // Seed influenza la forma se presente (ereditarietà)
+    const seedOffset = seed ? (seed[i % seed.length] || 0) : 0
+
+    // Variazione angolare basata su caos
+    const angleVariation = (randomBetween(-0.3, 0.3) * chaos) + (seedOffset * 0.1)
+
+    // Raggio varia con asimmetria - forme organiche!
+    const radiusBase = 0.7 + randomBetween(0, 0.6)
+    const radiusVariation = (randomBetween(-0.4, 0.4) * asymmetry) + (seedOffset * 0.2)
+
+    // Curvatura locale per bordi più interessanti
+    const curvature = randomBetween(-0.5, 0.5) * (1 + chaos)
+
+    points.push({
+      angle: baseAngle + angleVariation,
+      radius: clamp(radiusBase + radiusVariation, 0.3, 1.7),
+      curvature: clamp(curvature, -1, 1),
+    })
+  }
+
+  // Ordina per angolo per rendering corretto
+  points.sort((a, b) => a.angle - b.angle)
+
+  return points
+}
+
+/**
+ * Muta i punti forma (per ereditarietà)
+ */
+function mutateShapePoints(
+  parentPoints: ShapePoint[],
+  mutationIntensity: number,
+  chaos: number
+): ShapePoint[] {
+  return parentPoints.map(point => ({
+    angle: point.angle + randomBetween(-0.2, 0.2) * mutationIntensity,
+    radius: clamp(
+      point.radius + randomBetween(-0.3, 0.3) * mutationIntensity * chaos,
+      0.3, 1.7
+    ),
+    curvature: clamp(
+      point.curvature + randomBetween(-0.3, 0.3) * mutationIntensity,
+      -1, 1
+    ),
+  }))
+}
+
+/**
+ * Combina punti forma da due genitori con crossover
+ */
+function crossoverShapePoints(
+  parent1Points: ShapePoint[],
+  parent2Points: ShapePoint[],
+  bias: number = 0.5
+): ShapePoint[] {
+  const maxLen = Math.max(parent1Points.length, parent2Points.length)
+  const minLen = Math.min(parent1Points.length, parent2Points.length)
+  const resultLen = Math.round(minLen + (maxLen - minLen) * randomBetween(0, 1))
+
+  const result: ShapePoint[] = []
+
+  for (let i = 0; i < resultLen; i++) {
+    const p1 = parent1Points[i % parent1Points.length]
+    const p2 = parent2Points[i % parent2Points.length]
+
+    // Interpolazione con bias casuale
+    const t = randomChance(bias) ? randomBetween(0.3, 0.7) : randomBetween(0, 1)
+
+    result.push({
+      angle: p1.angle * t + p2.angle * (1 - t),
+      radius: p1.radius * t + p2.radius * (1 - t),
+      curvature: p1.curvature * t + p2.curvature * (1 - t),
+    })
+  }
+
+  // Ordina per angolo
+  result.sort((a, b) => a.angle - b.angle)
+
+  return result
+}
 
 /**
  * Estrae "tratti visivi" dalla Neural Network.
@@ -1245,85 +1676,112 @@ function extractVisualTraitsFromNN(network?: Brain['neuralNetwork']): {
 }
 
 /**
- * Genera morfologia per Anima primordiale (Gen 0 = CELLULA FLUIDA!)
+ * Genera morfologia per Anima primordiale - FORMA COMPLETAMENTE EMERGENTE!
  *
- * Le primordiali sono BLOB organici, non cerchi rigidi.
- * Questo le fa sembrare cellule viventi che pulsano e si muovono.
- * La rete neurale influenza la loro "fluidità" e imprevedibilità!
+ * Nessuna forma predefinita: la forma emerge dalla rete neurale.
+ * Ogni anima primordiale è unica fin dalla nascita.
  */
 function generatePrimordialMorphology(brain?: Brain): Morphology {
   // Estrai tratti dalla rete neurale (se presente)
   const nnTraits = extractVisualTraitsFromNN(brain?.neuralNetwork)
 
+  // Numero di punti basato su complessità neurale (5-12)
+  const numPoints = Math.round(5 + nnTraits.complexity * 7)
+
+  // Asimmetria dalla varianza dei pesi
+  const asymmetry = clamp(0.3 + nnTraits.chaos * 0.5, 0.2, 0.8)
+
+  // Genera forma emergente unica!
+  const shapePoints = generateEmergentShapePoints(
+    numPoints,
+    nnTraits.chaos,
+    asymmetry
+  )
+
   return {
-    // BLOB invece di circle! Le primordiali sono cellule fluide organiche
-    shapeType: 'blob',
-    // Più punti = più organico/fluido (8-12 basato su NN)
-    vertices: Math.round(8 + nnTraits.complexity * 4),
-    // Irregolarità alta per sembrare una cellula che "respira"
-    // La rete neurale rende alcune più caotiche di altre!
+    // Tutte le forme sono ora 'emergent'
+    shapeType: 'emergent',
+    vertices: numPoints,
     irregularity: clamp(0.15 + nnTraits.chaos * 0.35, 0.1, 0.5),
-    // Pulsazione forte - le cellule "respirano"
     pulseIntensity: clamp(0.3 + nnTraits.pulse * 0.3, 0.2, 0.6),
     rotationOffset: randomBetween(0, Math.PI * 2),
-    // Glow organico basato sui tratti NN
     glowRadius: clamp(0.9 + nnTraits.glow * 0.5, 0.7, 1.6),
-    // Nucleo leggermente più trasparente per effetto "cellula"
     coreOpacity: 0.75 + nnTraits.glow * 0.15,
-    // Shift colore basato sul bias della rete
     colorShift: nnTraits.shift * 25,
+    // NUOVI CAMPI EMERGENTI
+    shapePoints,
+    fluidity: clamp(0.3 + nnTraits.chaos * 0.5, 0.1, 0.9),
+    asymmetry,
+    fractalDepth: clamp(nnTraits.complexity * 0.5, 0, 0.5),
   }
 }
 
 /**
- * Eredita morfologia dai genitori con mutazioni INFLUENZATE dalla Neural Network!
+ * Eredita morfologia EMERGENTE dai genitori con mutazioni!
  *
- * La rete neurale del figlio determina quanto "diverge" visivamente dai genitori.
- * Reti più "caotiche" producono mutazioni più drammatiche!
+ * I punti forma vengono combinati (crossover) e mutati.
+ * La rete neurale del figlio influenza le mutazioni.
  */
 function inheritMorphology(
   parentMorph: Morphology,
   generation: number,
   otherParentMorph?: Morphology,
-  childBrain?: Brain  // NUOVO: brain del figlio influenza morfologia!
+  childBrain?: Brain
 ): Morphology {
   // Estrai tratti dalla rete neurale del figlio
   const nnTraits = extractVisualTraitsFromNN(childBrain?.neuralNetwork)
 
-  // Probabilità di mutazione AUMENTATA dalla "complessità" della rete
-  const baseMutationChance = Math.min(0.3, generation * 0.08)
-  const mutationChance = Math.min(0.6, baseMutationChance + nnTraits.complexity * 0.3)
-
   // Intensità delle mutazioni basata sul "caos" della rete
-  const mutationIntensity = 1 + nnTraits.chaos * 2 // 1x - 3x
+  const mutationIntensity = 0.5 + nnTraits.chaos * 1.5 // 0.5x - 2x
 
-  // Determina forma base
-  let shapeType = parentMorph.shapeType
+  // === EREDITA PUNTI FORMA ===
+  let shapePoints: ShapePoint[]
 
-  // Possibile evoluzione della forma (più probabile con reti caotiche!)
-  if (randomChance(mutationChance)) {
-    // Evoluzione progressiva: le forme più complesse emergono con le generazioni
-    const availableShapes = getAvailableShapes(generation)
-    shapeType = availableShapes[randomInt(0, availableShapes.length - 1)]
-  } else if (otherParentMorph && randomChance(0.3)) {
-    // 30% chance di prendere la forma dell'altro genitore
-    shapeType = otherParentMorph.shapeType
+  const parent1Points = parentMorph.shapePoints
+  const parent2Points = otherParentMorph?.shapePoints
+
+  if (parent1Points && parent2Points) {
+    // Crossover da entrambi i genitori
+    shapePoints = crossoverShapePoints(parent1Points, parent2Points)
+    // Muta il risultato
+    shapePoints = mutateShapePoints(shapePoints, mutationIntensity, nnTraits.chaos)
+  } else if (parent1Points) {
+    // Solo un genitore con punti - muta
+    shapePoints = mutateShapePoints(parent1Points, mutationIntensity, nnTraits.chaos)
+  } else {
+    // Nessun genitore ha punti (retrocompatibilità) - genera nuovi
+    const numPoints = Math.round(5 + nnTraits.complexity * 7)
+    const asymmetry = clamp(0.3 + nnTraits.chaos * 0.5, 0.2, 0.8)
+    shapePoints = generateEmergentShapePoints(numPoints, nnTraits.chaos, asymmetry)
   }
 
-  // Calcola vertici (per forme che li usano)
-  let vertices = parentMorph.vertices
-  if (shapeType !== 'circle') {
-    vertices = calculateVertices(shapeType, generation, parentMorph.vertices, otherParentMorph?.vertices)
+  // Possibile aggiunta/rimozione di punti (mutazione strutturale)
+  if (randomChance(0.1 * mutationIntensity)) {
+    // Aggiungi un punto
+    const newPoint = {
+      angle: randomBetween(0, Math.PI * 2),
+      radius: randomBetween(0.5, 1.3),
+      curvature: randomBetween(-0.5, 0.5),
+    }
+    shapePoints.push(newPoint)
+    shapePoints.sort((a, b) => a.angle - b.angle)
+  } else if (shapePoints.length > 4 && randomChance(0.08 * mutationIntensity)) {
+    // Rimuovi un punto casuale
+    const idx = randomInt(0, shapePoints.length - 1)
+    shapePoints.splice(idx, 1)
   }
 
-  // Interpola e muta altri tratti
+  // Interpola altri tratti
   const otherIrr = otherParentMorph?.irregularity ?? parentMorph.irregularity
   const otherPulse = otherParentMorph?.pulseIntensity ?? parentMorph.pulseIntensity
   const otherGlow = otherParentMorph?.glowRadius ?? parentMorph.glowRadius
   const otherCore = otherParentMorph?.coreOpacity ?? parentMorph.coreOpacity
   const otherShift = otherParentMorph?.colorShift ?? parentMorph.colorShift
+  const otherFluidity = otherParentMorph?.fluidity ?? parentMorph.fluidity ?? 0.5
+  const otherAsymmetry = otherParentMorph?.asymmetry ?? parentMorph.asymmetry ?? 0.5
+  const otherFractal = otherParentMorph?.fractalDepth ?? parentMorph.fractalDepth ?? 0.2
 
-  // Mutazioni amplificate dalla rete neurale!
+  // Mutazioni
   const irrMutation = randomBetween(-0.15, 0.15) * mutationIntensity
   const pulseMutation = randomBetween(-0.15, 0.15) * mutationIntensity
   const glowMutation = randomBetween(-0.3, 0.3) * mutationIntensity
@@ -1331,20 +1789,17 @@ function inheritMorphology(
   const shiftMutation = randomBetween(-15, 15) * mutationIntensity
 
   return {
-    shapeType,
-    vertices,
-    // Irregolarità influenzata dal "caos" della NN + eredità
+    shapeType: 'emergent', // Sempre emergent ora!
+    vertices: shapePoints.length,
     irregularity: clamp(
       ((parentMorph.irregularity + otherIrr) / 2) + irrMutation + nnTraits.chaos * 0.15,
       0, 1
     ),
-    // Pulsazione influenzata dalla NN
     pulseIntensity: clamp(
       ((parentMorph.pulseIntensity + otherPulse) / 2) + pulseMutation + nnTraits.pulse * 0.1,
       0.1, 0.9
     ),
     rotationOffset: randomBetween(0, Math.PI * 2),
-    // Glow influenzato dalla NN
     glowRadius: clamp(
       ((parentMorph.glowRadius + otherGlow) / 2) + glowMutation + nnTraits.glow * 0.2,
       0.3, 2.5
@@ -1353,10 +1808,23 @@ function inheritMorphology(
       ((parentMorph.coreOpacity + otherCore) / 2) + coreMutation,
       0.2, 1.0
     ),
-    // Color shift MOLTO influenzato dalla NN
     colorShift: clamp(
       ((parentMorph.colorShift + otherShift) / 2) + shiftMutation + nnTraits.shift * 25,
       -80, 80
+    ),
+    // CAMPI EMERGENTI
+    shapePoints,
+    fluidity: clamp(
+      ((parentMorph.fluidity ?? 0.5) + otherFluidity) / 2 + randomBetween(-0.1, 0.1) * mutationIntensity,
+      0.1, 0.9
+    ),
+    asymmetry: clamp(
+      ((parentMorph.asymmetry ?? 0.5) + otherAsymmetry) / 2 + randomBetween(-0.1, 0.1) * mutationIntensity,
+      0.1, 0.9
+    ),
+    fractalDepth: clamp(
+      ((parentMorph.fractalDepth ?? 0.2) + otherFractal) / 2 + randomBetween(-0.05, 0.05) * mutationIntensity,
+      0, 0.8
     ),
   }
 }
@@ -1476,6 +1944,114 @@ function createInitialVocabulary(animaId: AnimaId, tick: number): Vocabulary {
     lastUsedGlyphId: null,
     lastExchangeTick: 0,
   }
+}
+
+// ============================================================================
+// NEAT INHERITANCE - EVOLUZIONE TOPOLOGICA
+// ============================================================================
+
+/**
+ * Eredita genoma NEAT dai genitori con crossover e mutazioni.
+ * QUESTO È IL CUORE DELL'EVOLUZIONE EMERGENTE!
+ *
+ * - Se entrambi i genitori hanno NEAT: crossover + mutazioni
+ * - Se solo un genitore: copia + mutazioni più aggressive
+ * - I figli possono sviluppare NUOVI neuroni e connessioni!
+ */
+function inheritNEATGenome(
+  parent: AnimaType,
+  otherParent: AnimaType | undefined,
+  generation: number
+): NEATGenome {
+  const parentGenome = parent.neatGenome
+  const otherParentGenome = otherParent?.neatGenome
+
+  let childGenome: NEATGenome
+
+  // CASO 1: Entrambi i genitori hanno genoma NEAT
+  if (parentGenome && otherParentGenome) {
+    // Crossover: il genitore più fit domina (più geni dal migliore)
+    const parent1 = parentGenome.fitness >= otherParentGenome.fitness
+      ? parentGenome
+      : otherParentGenome
+    const parent2 = parentGenome.fitness >= otherParentGenome.fitness
+      ? otherParentGenome
+      : parentGenome
+
+    childGenome = neatCrossover(parent1, parent2)
+  }
+  // CASO 2: Solo un genitore ha genoma NEAT
+  else if (parentGenome) {
+    // Deep copy del genoma del genitore
+    childGenome = {
+      ...parentGenome,
+      id: generateId(),
+      nodes: parentGenome.nodes.map(n => ({ ...n })),
+      connections: parentGenome.connections.map(c => ({ ...c })),
+      fitness: 0,
+      adjustedFitness: 0,
+      generation,
+      totalActivations: 0,
+      avgReward: 0,
+    }
+  }
+  // CASO 3: Nessun genitore ha genoma NEAT (backward compatibility)
+  else {
+    childGenome = createMinimalGenome()
+  }
+
+  // MUTAZIONI STRUTTURALI!
+  // Le generazioni più alte hanno più opportunità di sviluppare topologie complesse
+  const mutationBoost = Math.min(generation * 0.02, 0.3) // Max +30% mutazioni
+
+  // 10-40% chance di mutazione strutturale (aggiungere nodo o connessione)
+  if (Math.random() < 0.10 + mutationBoost) {
+    childGenome = mutateStructure(childGenome)
+  }
+
+  // 80% chance di mutazione pesi (sempre presente per diversità)
+  if (Math.random() < 0.80) {
+    childGenome = mutateWeights(childGenome)
+  }
+
+  // Seconda chance di mutazione strutturale per generazioni avanzate
+  if (generation > 5 && Math.random() < 0.05 + mutationBoost) {
+    childGenome = mutateStructure(childGenome)
+  }
+
+  // Aggiorna metadata
+  childGenome.id = generateId()
+  childGenome.generation = generation
+  childGenome.complexity = childGenome.nodes.length + childGenome.connections.length
+
+  return childGenome
+}
+
+/**
+ * Eredita tratti genetici dai genitori con crossover e mutazioni
+ * I tratti influenzano come la rete NEAT interpreta il comportamento
+ */
+function inheritGeneticTraits(
+  parent: AnimaType,
+  otherParent: AnimaType | undefined
+): [number, number, number, number] {
+  const parentTraits = parent.geneticTraits || [0, 0, 0, 0]
+  const otherTraits = otherParent?.geneticTraits || parentTraits
+
+  // Crossover: media pesata random tra i genitori
+  const childTraits: [number, number, number, number] = [0, 0, 0, 0]
+
+  for (let i = 0; i < 4; i++) {
+    // Crossover: scegli casualmente da quale genitore ereditare
+    const inheritFromParent1 = Math.random() < 0.5
+    const baseValue = inheritFromParent1 ? parentTraits[i] : (otherTraits[i] ?? parentTraits[i])
+
+    // Mutazione: piccola perturbazione gaussiana
+    const mutation = (Math.random() + Math.random() + Math.random() - 1.5) * 0.3
+    childTraits[i] = Math.max(-1, Math.min(1, baseValue + mutation))
+  }
+
+  return childTraits
 }
 
 /** Eredita vocabolario dai genitori con possibili mutazioni */
