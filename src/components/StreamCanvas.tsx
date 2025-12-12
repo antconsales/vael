@@ -29,8 +29,10 @@ const PARTICLE_COUNT = 50
 interface InterpolatedAnima extends AnimaSnapshot {
   displayX: number
   displayY: number
+  displayZ: number  // TRUE 3D altitude!
   targetX: number
   targetY: number
+  targetZ: number   // Z target for smooth interpolation
 }
 
 interface Particle {
@@ -177,6 +179,7 @@ export default function StreamCanvas({
       if (existing) {
         existing.targetX = anima.position.x
         existing.targetY = anima.position.y
+        existing.targetZ = anima.position.z ?? 0  // TRUE 3D!
         existing.energy = anima.energy
         existing.state = anima.state
         existing.emotion = anima.emotion
@@ -188,8 +191,10 @@ export default function StreamCanvas({
           ...anima,
           displayX: anima.position.x,
           displayY: anima.position.y,
+          displayZ: anima.position.z ?? 0,  // TRUE 3D!
           targetX: anima.position.x,
           targetY: anima.position.y,
+          targetZ: anima.position.z ?? 0,   // Z target
         })
       }
     }
@@ -207,10 +212,11 @@ export default function StreamCanvas({
     const canvasHeight = canvas.height
     const time = timeRef.current
 
-    // Interpolazione
+    // Interpolazione (now with TRUE 3D!)
     for (const interpolated of interpolatedAnimaeRef.current.values()) {
       interpolated.displayX += (interpolated.targetX - interpolated.displayX) * LERP_SPEED
       interpolated.displayY += (interpolated.targetY - interpolated.displayY) * LERP_SPEED
+      interpolated.displayZ += (interpolated.targetZ - interpolated.displayZ) * LERP_SPEED * 0.5  // Slower Z for smooth altitude
     }
 
     const worldW = worldDimensions.width
@@ -616,31 +622,61 @@ function drawAnima(
   const scaleX = canvasWidth / worldWidth
   const scaleY = canvasHeight / worldHeight
 
+  // === TRUE 3D POSITION CALCULATION ===
+  const z = anima.displayZ ?? 0  // Altitude: -10 (underground) to +20 (high sky)
+
+  // Visual Y offset: flying Animae appear higher on screen
+  // Surface (z=0) is baseline, positive z moves up visually
+  const altitudeYOffset = z * scaleY * 0.5  // Higher = visually higher
+
+  // Size scaling: closer to camera (higher altitude) = larger
+  // Range from 0.8 (deep underground) to 1.3 (high sky)
+  const altitudeScale = 1 + (z / 30) * 0.3  // Subtle scale based on altitude
+
+  // Depth brightness: underground = darker, sky = brighter
+  const altitudeBrightness = Math.max(0.6, Math.min(1.2, 1 + (z / 20) * 0.2))
+
   const x = (anima.displayX - offsetX) * scaleX
-  const y = (anima.displayY - offsetY) * scaleY
+  const y = (anima.displayY - offsetY) * scaleY - altitudeYOffset  // Apply altitude offset!
+
+  // Combined brightness with altitude effect
+  const effectiveBrightness = brightness * altitudeBrightness
+
+  // === SHADOW FOR FLYING ANIMAE (z > 0) ===
+  if (z > 0.5 && lodLevel !== 'MINIMAL') {
+    const shadowY = (anima.displayY - offsetY) * scaleY + z * scaleY * 0.3  // Shadow on ground
+    const shadowScale = 0.5 + z * 0.05  // Shadow spreads with altitude
+    const shadowAlpha = Math.max(0.1, 0.3 - z * 0.01)  // Shadow fades with altitude
+    const shadowRadius = Math.max(3, (3 + anima.size * 2) * Math.min(scaleX, scaleY) / 8 * shadowScale)
+
+    ctx.beginPath()
+    ctx.ellipse(x, shadowY, shadowRadius * 1.2, shadowRadius * 0.5, 0, 0, Math.PI * 2)
+    ctx.fillStyle = `rgba(0, 0, 0, ${shadowAlpha * brightness})`
+    ctx.fill()
+  }
 
   // === LOD MINIMAL: Solo un cerchio base ===
   if (lodLevel === 'MINIMAL') {
-    const radius = Math.max(2, (3 + anima.size * 2) * Math.min(scaleX, scaleY) / 8)
+    const radius = Math.max(2, (3 + anima.size * 2) * Math.min(scaleX, scaleY) / 8 * altitudeScale)
     const hue = anima.hue
     ctx.beginPath()
     ctx.arc(x, y, radius, 0, Math.PI * 2)
-    ctx.fillStyle = `hsla(${hue}, 60%, 55%, ${0.8 * brightness})`
+    ctx.fillStyle = `hsla(${hue}, 60%, 55%, ${0.8 * effectiveBrightness})`
     ctx.fill()
     return
   }
 
   // === LOD LOW: Cerchio con glow semplice ===
   if (lodLevel === 'LOW') {
-    const radius = Math.max(2, (4 + anima.size * 2.5) * Math.min(scaleX, scaleY) / 8)
+    const radius = Math.max(2, (4 + anima.size * 2.5) * Math.min(scaleX, scaleY) / 8 * altitudeScale)
     const hue = anima.hue
     const saturation = 60 + (anima.energy / 100) * 20
     const lightness = 50 + (anima.energy / 100) * 20
 
     // Glow semplice
     const glow = ctx.createRadialGradient(x, y, 0, x, y, radius * 3)
-    glow.addColorStop(0, `hsla(${hue}, ${saturation}%, ${lightness}%, ${0.7 * brightness})`)
-    glow.addColorStop(0.5, `hsla(${hue}, ${saturation}%, ${lightness}%, ${0.2 * brightness})`)
+    glow.addColorStop(0, `hsla(${hue}, ${saturation}%, ${lightness}%, ${0.7 * effectiveBrightness})`)
+    glow.addColorStop(0.5, `hsla(${hue}, ${saturation}%, ${lightness}%, ${0.2 * effectiveBrightness})`)
     glow.addColorStop(1, `hsla(${hue}, ${saturation}%, ${lightness}%, 0)`)
 
     ctx.beginPath()
@@ -651,7 +687,7 @@ function drawAnima(
     // Core
     ctx.beginPath()
     ctx.arc(x, y, radius, 0, Math.PI * 2)
-    ctx.fillStyle = `hsla(${hue}, ${saturation}%, ${lightness + 15}%, ${0.9 * brightness})`
+    ctx.fillStyle = `hsla(${hue}, ${saturation}%, ${lightness + 15}%, ${0.9 * effectiveBrightness})`
     ctx.fill()
     return
   }
@@ -667,8 +703,8 @@ function drawAnima(
     colorShift: 0,
   }
 
-  // Scaled base radius for streaming
-  const baseRadius = (5 + anima.size * 3.5) * Math.min(scaleX, scaleY) / 8
+  // Scaled base radius for streaming (with TRUE 3D altitude scaling!)
+  const baseRadius = (5 + anima.size * 3.5) * Math.min(scaleX, scaleY) / 8 * altitudeScale
 
   // State-based pulse (skip animation for MEDIUM LOD)
   let pulse = 1
@@ -705,9 +741,9 @@ function drawAnima(
   if (lodLevel === 'FULL') {
     const outerGlowSize = Math.max(4, radius * 5 * (morph.glowRadius || 1.0))
     const outerGradient = ctx.createRadialGradient(x, y, 0, x, y, outerGlowSize)
-    outerGradient.addColorStop(0, `hsla(${hue}, ${saturation}%, ${lightness}%, ${0.6 * brightness})`)
-    outerGradient.addColorStop(0.2, `hsla(${hue}, ${saturation}%, ${lightness}%, ${0.3 * brightness})`)
-    outerGradient.addColorStop(0.5, `hsla(${hue}, ${saturation * 0.8}%, ${lightness}%, ${0.1 * brightness})`)
+    outerGradient.addColorStop(0, `hsla(${hue}, ${saturation}%, ${lightness}%, ${0.6 * effectiveBrightness})`)
+    outerGradient.addColorStop(0.2, `hsla(${hue}, ${saturation}%, ${lightness}%, ${0.3 * effectiveBrightness})`)
+    outerGradient.addColorStop(0.5, `hsla(${hue}, ${saturation * 0.8}%, ${lightness}%, ${0.1 * effectiveBrightness})`)
     outerGradient.addColorStop(1, `hsla(${hue}, ${saturation}%, ${lightness}%, 0)`)
 
     ctx.beginPath()
@@ -719,8 +755,8 @@ function drawAnima(
   // INNER GLOW (brighter core) - per FULL e MEDIUM
   const innerGlowSize = radius * (lodLevel === 'FULL' ? 2.5 : 2.0)
   const innerGradient = ctx.createRadialGradient(x, y, 0, x, y, innerGlowSize)
-  innerGradient.addColorStop(0, `hsla(${hue}, ${saturation}%, ${Math.min(90, lightness + 30)}%, ${0.9 * brightness})`)
-  innerGradient.addColorStop(0.4, `hsla(${hue}, ${saturation}%, ${lightness + 10}%, ${0.5 * brightness})`)
+  innerGradient.addColorStop(0, `hsla(${hue}, ${saturation}%, ${Math.min(90, lightness + 30)}%, ${0.9 * effectiveBrightness})`)
+  innerGradient.addColorStop(0.4, `hsla(${hue}, ${saturation}%, ${lightness + 10}%, ${0.5 * effectiveBrightness})`)
   innerGradient.addColorStop(1, `hsla(${hue}, ${saturation}%, ${lightness}%, 0)`)
 
   ctx.beginPath()
@@ -740,15 +776,15 @@ function drawAnima(
   drawShape(ctx, morph.shapeType, radius, morph.vertices || 4, morph.irregularity || 0, time)
 
   const coreGradient = ctx.createRadialGradient(-radius * 0.2, -radius * 0.2, 0, 0, 0, radius)
-  coreGradient.addColorStop(0, `hsla(${hue}, ${saturation * 0.5}%, 95%, ${(morph.coreOpacity || 0.9) * brightness})`)
-  coreGradient.addColorStop(0.3, `hsla(${hue}, ${saturation}%, ${lightness + 15}%, ${(morph.coreOpacity || 0.9) * brightness})`)
-  coreGradient.addColorStop(1, `hsla(${hue}, ${saturation}%, ${lightness}%, ${(morph.coreOpacity || 0.85) * brightness})`)
+  coreGradient.addColorStop(0, `hsla(${hue}, ${saturation * 0.5}%, 95%, ${(morph.coreOpacity || 0.9) * effectiveBrightness})`)
+  coreGradient.addColorStop(0.3, `hsla(${hue}, ${saturation}%, ${lightness + 15}%, ${(morph.coreOpacity || 0.9) * effectiveBrightness})`)
+  coreGradient.addColorStop(1, `hsla(${hue}, ${saturation}%, ${lightness}%, ${(morph.coreOpacity || 0.85) * effectiveBrightness})`)
 
   ctx.fillStyle = coreGradient
   ctx.fill()
 
   // Subtle border
-  ctx.strokeStyle = `hsla(${hue}, ${saturation}%, ${lightness + 20}%, ${0.4 * brightness})`
+  ctx.strokeStyle = `hsla(${hue}, ${saturation}%, ${lightness + 20}%, ${0.4 * effectiveBrightness})`
   ctx.lineWidth = 1
   ctx.stroke()
 
@@ -765,7 +801,7 @@ function drawAnima(
       const particleSize = 2 + Math.sin(time * 2 + i) * 1
 
       const pGradient = ctx.createRadialGradient(px, py, 0, px, py, particleSize * 2)
-      pGradient.addColorStop(0, `hsla(${hue + 60}, 70%, 70%, ${0.6 * brightness})`)
+      pGradient.addColorStop(0, `hsla(${hue + 60}, 70%, 70%, ${0.6 * effectiveBrightness})`)
       pGradient.addColorStop(1, `hsla(${hue + 60}, 70%, 70%, 0)`)
 
       ctx.beginPath()
@@ -785,7 +821,7 @@ function drawAnima(
 
       ctx.beginPath()
       ctx.arc(px, py, 1.5, 0, Math.PI * 2)
-      ctx.fillStyle = `hsla(${hue + 120}, 80%, 80%, ${0.7 * brightness})`
+      ctx.fillStyle = `hsla(${hue + 120}, 80%, 80%, ${0.7 * effectiveBrightness})`
       ctx.fill()
     }
   }
@@ -795,7 +831,7 @@ function drawAnima(
     const warningPulse = 0.4 + Math.sin(time * 4) * 0.3
     ctx.beginPath()
     ctx.arc(x, y, radius * 1.8, 0, Math.PI * 2)
-    ctx.strokeStyle = `rgba(255, 80, 80, ${warningPulse * brightness})`
+    ctx.strokeStyle = `rgba(255, 80, 80, ${warningPulse * effectiveBrightness})`
     ctx.lineWidth = 1.5
     ctx.stroke()
   }
@@ -811,9 +847,28 @@ function drawAnima(
   ctx.beginPath()
   ctx.arc(x, y - radius - 5, 2.5, 0, Math.PI * 2)
   ctx.fillStyle = emotionColor
-  ctx.globalAlpha = 0.8 * brightness
+  ctx.globalAlpha = 0.8 * effectiveBrightness
   ctx.fill()
   ctx.globalAlpha = 1
+
+  // === ALTITUDE INDICATOR for very high/low Animae ===
+  if (z > 5) {
+    // Flying high - add wings/halo effect
+    ctx.strokeStyle = `hsla(200, 70%, 70%, ${0.3 * effectiveBrightness})`
+    ctx.lineWidth = 1
+    ctx.beginPath()
+    ctx.arc(x, y, radius * 1.5, -Math.PI * 0.7, -Math.PI * 0.3)
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.arc(x, y, radius * 1.5, -Math.PI * 0.7 + Math.PI, -Math.PI * 0.3 + Math.PI)
+    ctx.stroke()
+  } else if (z < -2) {
+    // Underground - add darker aura
+    ctx.fillStyle = `rgba(30, 20, 40, ${0.3 * effectiveBrightness})`
+    ctx.beginPath()
+    ctx.arc(x, y, radius * 2, 0, Math.PI * 2)
+    ctx.fill()
+  }
 }
 
 // ============================================================================

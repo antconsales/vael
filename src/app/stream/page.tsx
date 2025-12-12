@@ -15,6 +15,10 @@ import { useWorldAudio } from '@/hooks/useWorldAudio'
 import { WorldState } from '@/lib/audio/WorldAudio'
 import WorldCanvas from '@/components/WorldCanvas'
 import { LayerVisibility } from '@/components/MapLegend'
+import CosmoHUD from '@/components/CosmoHUD'
+import { getCosmoUIBridge } from '@/lib/cosmo/CosmoUIBridge'
+import { useGeminiNarrator } from '@/hooks/useGeminiNarrator'
+import { useNarratorVoice } from '@/hooks/useNarratorVoice'
 
 export default function StreamPage() {
   const {
@@ -29,11 +33,40 @@ export default function StreamPage() {
   // World Audio - manual control for button
   const worldAudio = useWorldAudio()
 
-  // Handle audio activation
+  // Narrator Voice - Gandalf-style TTS for LLM narrations (ENGLISH)
+  const narratorVoice = useNarratorVoice({
+    language: 'en',
+    rate: 0.8,    // Slightly slow for dramatic effect
+    pitch: 0.65,  // Deep voice like a wise narrator
+    volume: 0.95,
+    enabled: true,
+  })
+
+  // Gemini LLM Narrator - generates poetic narrations (ENGLISH)
+  const geminiStats = stats ? {
+    population: stats.population,
+    era: stats.era,
+    eraName: stats.eraName,
+    tick: stats.tick,
+    averageEnergy: stats.averageEnergy,
+    maxGeneration: stats.maxGeneration,
+    cycle: snapshot?.time.cycle,
+  } : null
+  useGeminiNarrator(geminiStats, {
+    enabled: true,
+    language: 'en',  // English narrations
+    onNarration: narratorVoice.speak,
+  })
+
+  // Handle audio activation - enables BOTH world audio AND narrator voice
   const handleEnableAudio = async () => {
     const success = await worldAudio.init()
     if (success) {
       setShowAudioPrompt(false)
+      // Test narrator voice with a dramatic welcome message
+      setTimeout(() => {
+        narratorVoice.speak('VAEL. The world of Animae welcomes you... to witness life itself.')
+      }, 1000)
     }
   }
 
@@ -111,6 +144,42 @@ export default function StreamPage() {
     lastStatsRef.current = { population: stats.population, era: stats.era }
   }, [stats, worldAudio])
 
+  // Update Cosmo UI Bridge with world state (same as interactive)
+  useEffect(() => {
+    if (!snapshot || !stats) return
+
+    const bridge = getCosmoUIBridge()
+
+    // Update world stats badges
+    bridge.addBadge({
+      id: 'world-population',
+      label: `${stats.population} Animae`,
+      variant: 'info',
+      icon: 'user',
+      position: 'top-left',
+    })
+
+    bridge.addBadge({
+      id: 'world-era',
+      label: stats.eraName,
+      variant: 'neutral',
+      icon: 'clock',
+      position: 'top-center',
+    })
+
+    // Average energy ring
+    bridge.setProgressRing({
+      id: 'world-avg-energy',
+      value: stats.averageEnergy,
+      variant: stats.averageEnergy < 30 ? 'error' :
+               stats.averageEnergy < 60 ? 'warning' : 'success',
+      size: 40,
+      showValue: true,
+      label: 'Avg Energy',
+      position: 'bottom-left',
+    })
+  }, [snapshot, stats])
+
   // Loading state
   if (isLoading && !snapshot) {
     return (
@@ -144,6 +213,9 @@ export default function StreamPage() {
           currentTick={stats?.tick || 0}
         />
       )}
+
+      {/* Cosmo UI HUD Overlay */}
+      <CosmoHUD />
 
       {/* Minimal overlay for stats */}
       {stats && (

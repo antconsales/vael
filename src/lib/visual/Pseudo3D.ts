@@ -312,7 +312,7 @@ export function processEntitiesTo3D(
   for (const anima of animae) {
     totalEntities++
 
-    const depth = anima.physics?.depth ?? 0
+    const depth = anima.position.z ?? 0
     const entity = createRenderEntity(anima, 'anima', depth, camera, config)
 
     if (isEntityVisible(entity, camera, config)) {

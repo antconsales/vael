@@ -62,6 +62,16 @@ import {
   calculateAnimaInterest,
 } from '@/lib/kronos/SmartCameraAI'
 
+// LLM Camera Director
+import {
+  CameraDirectorAI,
+  createCameraDirectorAI,
+  CameraShot,
+} from '@/lib/kronos/CameraDirectorAI'
+
+// LLM Context Builder
+import { buildLLMContext, LLMWorldContext, WorldMood } from '@/lib/kronos/LLMBridge'
+
 // ============================================================================
 // CONSTANTS
 // ============================================================================
@@ -90,7 +100,7 @@ const PAN_SPEED = 1
 const MAX_TILT = 60      // Max rotation on X axis (pitch) in degrees
 const MAX_ORBIT = 45     // Max rotation on Y axis (yaw) in degrees
 const ROTATION_SPEED = 0.3  // Sensitivity of rotation
-const ROTATION_LERP = 0.03  // Smoothness of rotation transitions (più basso = più fluido)
+const ROTATION_LERP = 0.012  // Smoothness of rotation transitions (più basso = più fluido, was 0.03)
 const CAMERA_DISTANCE = 150 // Virtual camera distance for perspective
 
 // ============================================================================
@@ -345,10 +355,33 @@ export default function WorldCanvas({
   // Smart Camera AI ref
   const smartCameraRef = useRef<SmartCameraAI | null>(null)
 
+  // LLM Camera Director ref
+  const cameraDirectorRef = useRef<CameraDirectorAI | null>(null)
+  const currentShotRef = useRef<CameraShot | null>(null)
+
   // Initialize Smart Camera
   useEffect(() => {
     if (smartCameraEnabled && !smartCameraRef.current) {
       smartCameraRef.current = createSmartCameraAI(WORLD_WIDTH, WORLD_HEIGHT)
+    }
+  }, [smartCameraEnabled])
+
+  // Initialize LLM Camera Director
+  useEffect(() => {
+    if (smartCameraEnabled && !cameraDirectorRef.current) {
+      // Get API key from environment
+      const apiKey = process.env.NEXT_PUBLIC_GEMINI_API_KEY
+      if (apiKey) {
+        cameraDirectorRef.current = createCameraDirectorAI({
+          apiKey,
+          model: 'gemini-2.0-flash-exp',
+          callIntervalTicks: 400, // ~6 seconds
+          fallbackMode: true,
+        })
+        console.log('[WorldCanvas] LLM Camera Director initialized')
+      } else {
+        console.warn('[WorldCanvas] No Gemini API key, using fallback camera')
+      }
     }
   }, [smartCameraEnabled])
 
@@ -467,167 +500,154 @@ export default function WorldCanvas({
     return () => clearInterval(interval)
   }, [targetTilt, targetOrbit])
 
-  // Smart Camera AI - CINEMATOGRAFICA DINAMICA
+  // Smart Camera AI - LLM CAMERA DIRECTOR
+  // Uses Gemini to make intelligent, story-driven camera decisions
+  // Calls LLM every ~5 seconds, not every frame
   useEffect(() => {
     if (!smartCameraEnabled) return
 
     const animaeArray = Array.from(interpolatedAnimaeRef.current.values())
     const population = animaeArray.length
-
-    // Nessuna anima? Zoom out panoramico
-    if (population === 0) {
-      setZoom(current => current + (0.6 - current) * 0.02)
-      setPanX(current => current * 0.98)
-      setPanY(current => current * 0.98)
-      return
-    }
-
-    // Calcola score per ogni anima
-    const scoredAnimae = animaeArray.map(anima => {
-      let score = 0
-
-      // State-based interest (eventi drammatici)
-      const stateScores: Record<string, number> = {
-        creating: 60, bonding: 55, dreaming: 40, fighting: 80,
-        dying: 90, teaching: 65, nurturing: 50, learning: 35,
-        transcending: 100, socializing: 30, exploring: 15, resting: 5,
-      }
-      score += stateScores[anima.state] || 10
-
-      // Low energy = dramma
-      if (anima.energy < 15) score += 50
-      else if (anima.energy < 30) score += 20
-
-      // Alta generazione = importante
-      if (anima.generation && anima.generation >= 7) score += 35
-      else if (anima.generation && anima.generation >= 4) score += 15
-
-      // Selezione manuale ha priorità
-      if (selectedAnimaId === anima.id) score += 60
-
-      // Movimento = interessante
-      const speed = Math.sqrt(anima.velocityX ** 2 + anima.velocityY ** 2)
-      score += speed * 10
-
-      return { anima, score }
-    })
-
-    // Ordina per score
-    scoredAnimae.sort((a, b) => b.score - a.score)
-
-    // Decidi tipo di shot basato su popolazione e eventi
-    const topScore = scoredAnimae[0]?.score || 0
-    const avgScore = scoredAnimae.reduce((s, a) => s + a.score, 0) / population
-
-    let targetZoom: number
-    let targetPanX: number
-    let targetPanY: number
-
     const canvas = canvasRef.current
     if (!canvas) return
 
-    // Calcola centro di massa delle Animae
-    const centerX = animaeArray.reduce((s, a) => s + a.displayX, 0) / population
-    const centerY = animaeArray.reduce((s, a) => s + a.displayY, 0) / population
-
-    // Calcola spread (quanto sono sparse)
-    const spread = Math.sqrt(
-      animaeArray.reduce((s, a) => {
-        const dx = a.displayX - centerX
-        const dy = a.displayY - centerY
-        return s + dx * dx + dy * dy
-      }, 0) / population
-    )
-
-    // Calcola profondità media (per camera 3D)
-    const avgDepth = animaeArray.reduce((s, a) => s + (a.depth || 0), 0) / population
-    const depthSpread = Math.sqrt(
-      animaeArray.reduce((s, a) => {
-        const dd = (a.depth || 0) - avgDepth
-        return s + dd * dd
-      }, 0) / population
-    )
-
-    // SHOT SELECTION DINAMICO CON CONSIDERAZIONE 3D
-    if (topScore > 70) {
-      // EVENTO DRAMMATICO: Close-up sul soggetto
-      const subject = scoredAnimae[0].anima
-      const subjectDepth = subject.depth || 0
-      targetPanX = -(subject.displayX / WORLD_WIDTH - 0.5) * canvas.width * 0.5
-      targetPanY = -(subject.displayY / WORLD_HEIGHT - 0.5) * canvas.height * 0.5
-      // Zoom dipende anche dalla profondità (più alto = zoom out, più basso = zoom in)
-      const depthZoomMod = 1 - subjectDepth * 0.1 // Soggetti in aria: zoom out leggermente
-      targetZoom = (2.5 + (topScore - 70) * 0.02) * depthZoomMod
-    } else if (topScore > 40) {
-      // EVENTO INTERESSANTE: Medium shot
-      const subject = scoredAnimae[0].anima
-      const subjectDepth = subject.depth || 0
-      targetPanX = -(subject.displayX / WORLD_WIDTH - 0.5) * canvas.width * 0.3
-      targetPanY = -(subject.displayY / WORLD_HEIGHT - 0.5) * canvas.height * 0.3
-      const depthZoomMod = 1 - subjectDepth * 0.08
-      targetZoom = (1.5 + (topScore - 40) * 0.015) * depthZoomMod
-    } else if (population > 30 && spread < 15) {
-      // GRUPPO DENSO: Zoom su cluster
-      targetPanX = -(centerX / WORLD_WIDTH - 0.5) * canvas.width * 0.3
-      targetPanY = -(centerY / WORLD_HEIGHT - 0.5) * canvas.height * 0.3
-      // Se il gruppo è sparso in profondità, zoom out
-      const depthSpreadZoom = Math.max(0.8, 1 - depthSpread * 0.15)
-      targetZoom = 1.8 * depthSpreadZoom
-    } else if (population > 20) {
-      // MOLTE ANIMAE: Wide shot centrato sul centro di massa
-      targetPanX = -(centerX / WORLD_WIDTH - 0.5) * canvas.width * 0.15
-      targetPanY = -(centerY / WORLD_HEIGHT - 0.5) * canvas.height * 0.15
-      // Considera sia spread orizzontale che verticale (depth)
-      const totalSpread = spread + depthSpread * 5 // Depth ha più peso
-      targetZoom = 0.7 + (35 - totalSpread) * 0.01
-    } else {
-      // POCHE ANIMAE: Panoramica del mondo - esplora!
-      // Movimento cinematico: la camera vaga lentamente
-      const wanderX = Math.sin(currentTick * 0.002) * canvas.width * 0.2
-      const wanderY = Math.cos(currentTick * 0.0015) * canvas.height * 0.15
-      targetPanX = wanderX
-      targetPanY = wanderY
-      targetZoom = 0.5 + population * 0.025
+    // No Animae? Slow zoom out to panoramic
+    if (population === 0) {
+      setZoom(current => current + (0.5 - current) * 0.008)
+      setPanX(current => current * 0.995)
+      setPanY(current => current * 0.995)
+      setTargetTilt(25)
+      setTargetOrbit(Math.sin(currentTick * 0.0003) * 15)
+      return
     }
 
-    // Limita zoom (range più ampio per universo infinito)
-    targetZoom = Math.max(0.3, Math.min(5.0, targetZoom))
+    // Build LLM context for Camera Director
+    const buildCameraContext = (): LLMWorldContext => {
+      // Calculate average energy
+      const avgEnergy = animaeArray.reduce((s, a) => s + a.energy, 0) / population
 
-    // Smooth transition (lerp più veloce per streaming fluido)
-    const lerpSpeed = 0.025
-    setPanX(current => current + (targetPanX - current) * lerpSpeed)
-    setPanY(current => current + (targetPanY - current) * lerpSpeed)
-    setZoom(current => current + (targetZoom - current) * lerpSpeed)
+      // Calculate world mood based on Animae states
+      const stateCount: Record<string, number> = {}
+      animaeArray.forEach(a => {
+        stateCount[a.state] = (stateCount[a.state] || 0) + 1
+      })
 
-    // 3D ROTATION CINEMATICS
-    // Camera rotates subtly to create cinematic depth
-    let targetCinematicTilt = 0
-    let targetCinematicOrbit = 0
+      const dramaticStates = (stateCount['dying'] || 0) + (stateCount['transcending'] || 0) + (stateCount['fighting'] || 0)
+      const peacefulStates = (stateCount['resting'] || 0) + (stateCount['dreaming'] || 0)
+      const socialStates = (stateCount['bonding'] || 0) + (stateCount['socializing'] || 0) + (stateCount['teaching'] || 0)
 
-    if (topScore > 70) {
-      // DRAMATIC EVENT: Slight upward tilt for gravitas
-      // Oscillazioni più lente e sottili per evitare movimenti a scatti
-      targetCinematicTilt = -6 + Math.sin(currentTick * 0.003) * 2
-      targetCinematicOrbit = Math.sin(currentTick * 0.002) * 3
-    } else if (topScore > 40) {
-      // INTERESTING EVENT: Subtle side angle
-      targetCinematicTilt = -4 + Math.sin(currentTick * 0.004) * 2
-      targetCinematicOrbit = Math.cos(currentTick * 0.003) * 4
-    } else if (population > 20 && spread > 10) {
-      // WIDE SHOT: Very slow sweeping orbit movement (documentario)
-      targetCinematicTilt = 12 + Math.sin(currentTick * 0.001) * 3 // Top-down angle
-      targetCinematicOrbit = Math.sin(currentTick * 0.0008) * 10   // Molto lento
-    } else {
-      // EXPLORATION: Gentle floating movement
-      targetCinematicTilt = 4 + Math.sin(currentTick * 0.002) * 3
-      targetCinematicOrbit = Math.sin(currentTick * 0.0015) * 5
+      const tension = Math.min(1, dramaticStates / Math.max(1, population) * 3)
+      const activity = Math.min(1, (population - peacefulStates) / Math.max(1, population))
+      const harmony = Math.min(1, socialStates / Math.max(1, population) * 2 + avgEnergy / 100 * 0.5)
+
+      let dominant: WorldMood['dominant'] = 'peaceful'
+      if (tension > 0.5) dominant = 'tense'
+      else if (activity > 0.6 && harmony > 0.4) dominant = 'thriving'
+      else if (avgEnergy < 40) dominant = 'declining'
+      else if (dramaticStates > 0) dominant = 'transforming'
+
+      // Build protagonist profiles
+      const protagonists = animaeArray
+        .sort((a, b) => {
+          // Score by interest
+          const scoreA = (a.state === 'transcending' ? 100 : 0) + (a.state === 'dying' ? 80 : 0) +
+            (a.energy < 20 ? 50 : 0) + (a.generation || 0) * 5
+          const scoreB = (b.state === 'transcending' ? 100 : 0) + (b.state === 'dying' ? 80 : 0) +
+            (b.energy < 20 ? 50 : 0) + (b.generation || 0) * 5
+          return scoreB - scoreA
+        })
+        .slice(0, 5)
+        .map(a => ({
+          id: a.id,
+          name: a.name,
+          generation: a.generation || 1,
+          age: a.age,
+          energy: a.energy,
+          role: 'UNKNOWN' as const,
+          personality: { dominant: 'curious', secondary: 'calm' },
+          state: a.state,
+          emotion: a.emotion,
+          bondCount: 0,
+          memoryCount: 0,
+          zone: getZoneFromPosition(a.position.x, a.position.y),
+          isLegend: (a.age > 3000 || (a.generation || 0) >= 7),
+          recentActivity: a.state,
+        }))
+
+      return {
+        tick: currentTick,
+        era: 1,
+        eraName: 'Current Era',
+        season: cycle,
+        cycle: cycle,
+        population,
+        maxGeneration: Math.max(...animaeArray.map(a => a.generation || 1)),
+        averageEnergy: avgEnergy,
+        averageAge: animaeArray.reduce((s, a) => s + a.age, 0) / population,
+        protagonists,
+        recentEvents: [],
+        currentMood: { tension, activity, harmony, mystery: 0.3, dominant },
+        recentHistory: [],
+      }
     }
 
-    // Apply cinematic rotation (smooth lerp)
-    setTargetTilt(targetCinematicTilt)
-    setTargetOrbit(targetCinematicOrbit)
+    // Helper function to get zone from position
+    function getZoneFromPosition(x: number, y: number): string {
+      if (x >= 8 && x <= 28 && y >= 21 && y <= 39) return 'Nexus'
+      if (x >= 44 && x <= 68 && y >= 18 && y <= 33) return 'Grove'
+      if (x >= 20 && x <= 60 && y >= 39 && y <= 54) return 'Depths'
+      if (x >= 24 && x <= 56 && y >= 3 && y <= 18) return 'Peaks'
+      return 'Void'
+    }
 
-  }, [smartCameraEnabled, animae, selectedAnimaId, currentTick])
+    // Update Camera Director (async, but only when needed)
+    const updateCameraDirector = async () => {
+      if (!cameraDirectorRef.current) return
+
+      const context = buildCameraContext()
+      const shot = await cameraDirectorRef.current.update(context, currentTick)
+
+      if (shot) {
+        currentShotRef.current = shot
+      }
+    }
+
+    // Trigger camera update (non-blocking)
+    updateCameraDirector()
+
+    // Get current shot and apply smooth transitions
+    const shot = currentShotRef.current || cameraDirectorRef.current?.getCurrentShot()
+
+    if (shot) {
+      // Convert world coordinates to canvas pan
+      const targetPanX = -(shot.target.x / WORLD_WIDTH - 0.5) * canvas.width * 0.3
+      const targetPanY = -(shot.target.y / WORLD_HEIGHT - 0.5) * canvas.height * 0.3
+
+      // VERY slow lerp for smooth, intentional camera movement
+      const lerpSpeed = 0.008 // Much slower than before (was 0.025)
+
+      setPanX(current => current + (targetPanX - current) * lerpSpeed)
+      setPanY(current => current + (targetPanY - current) * lerpSpeed)
+      setZoom(current => current + (shot.zoom - current) * lerpSpeed)
+
+      // Apply 3D rotation from shot with slow oscillation
+      const tiltOscillation = Math.sin(currentTick * 0.0003) * 3
+      const orbitOscillation = Math.sin(currentTick * 0.0002) * 4
+
+      setTargetTilt(shot.tilt + tiltOscillation)
+      setTargetOrbit(shot.orbit + orbitOscillation)
+    } else {
+      // Fallback: slow panoramic sweep while waiting for first shot
+      const fallbackZoom = 0.4
+      const fallbackTilt = 25 + Math.sin(currentTick * 0.0004) * 5
+      const fallbackOrbit = Math.sin(currentTick * 0.0003) * 15
+
+      setZoom(current => current + (fallbackZoom - current) * 0.005)
+      setTargetTilt(fallbackTilt)
+      setTargetOrbit(fallbackOrbit)
+    }
+
+  }, [smartCameraEnabled, animae, selectedAnimaId, currentTick, cycle])
 
   // Trova l'anima sotto il cursore (considering camera transform)
   const findAnimaAt = useCallback((x: number, y: number, canvas: HTMLCanvasElement) => {

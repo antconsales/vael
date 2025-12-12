@@ -9,6 +9,11 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@cosmo/ai-adapter": "file:../cosmo-ui/packages/ai-adapter",
+    "@cosmo/core-schema": "file:../cosmo-ui/packages/core-schema",
+    "@cosmo/renderer-web": "file:../cosmo-ui/packages/renderer-web",
+    "@cosmo/validator": "file:../cosmo-ui/packages/validator",
+    "@elevenlabs/elevenlabs-js": "^2.27.0",
     "better-sqlite3": "^12.5.0",
     "canvas": "^3.2.0",
     "fluent-ffmpeg": "^2.1.3",

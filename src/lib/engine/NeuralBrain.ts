@@ -15,7 +15,7 @@
  * 4. Apprendimento del movimento attraverso appendici
  */
 
-import { Anima as AnimaType, ZoneType, CyclePhase, BiomeType, Vector2D, Body, PhysicsState } from '../types'
+import { Anima as AnimaType, ZoneType, CyclePhase, BiomeType, Vector2D, Vector3D, Body, PhysicsState } from '../types'
 
 // ============================================================================
 // TYPES
@@ -1062,9 +1062,10 @@ export function applyMovementToPhysics(
   const thrustY = movement.thrustY * thrustStrength * (1 - movement.stabilization)
 
   // Applica alla velocità
-  const newVelocity: Vector2D = {
+  const newVelocity: Vector3D = {
     x: physics.velocity.x + thrustX,
     y: physics.velocity.y + thrustY,
+    z: physics.velocity.z, // Preserve z velocity
   }
 
   // Stabilizzazione (riduce velocità)
@@ -1084,6 +1085,7 @@ export function applyMovementToPhysics(
       acceleration: {
         x: thrustX,
         y: thrustY,
+        z: physics.acceleration.z, // Preserve z acceleration
       },
     },
     energyCost,

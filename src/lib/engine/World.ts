@@ -188,6 +188,15 @@ import {
   resetAllStreamingState,
   type StreamingTickResult,
 } from '../streaming'
+import {
+  recordTickTime,
+  getAdaptiveLimits,
+  getAdaptiveMaxPopulation,
+  getAdaptiveSoftCap,
+  getBirthModifierFromPerformance,
+  canGrow,
+  evolveMetaParameters,
+} from './AdaptiveEvolution'
 
 // ============================================================================
 // FACTORY
@@ -429,11 +438,19 @@ function createBiomeGrid(width: number, height: number): BiomeCell[][] {
  * 7. Aggiorna statistiche
  */
 export async function tick(world: WorldType): Promise<{ world: WorldType; events: WorldEvent[] }> {
+  // === ADAPTIVE EVOLUTION: Track tick start time ===
+  const tickStartTime = Date.now()
+
   const events: WorldEvent[] = []
   const newTick = world.time.tick + 1
 
   // 0. Inizializza Soul Systems (una volta sola)
   initializeSoulSystems(newTick)
+
+  // 0.0b Evolve meta-parameters periodically (ogni 1000 ticks)
+  if (newTick % 1000 === 0) {
+    evolveMetaParameters()
+  }
 
   // 0.1. Aggiorna sistema sensoriale (decay feromoni)
   sensorySystem.update(newTick)
@@ -517,6 +534,7 @@ export async function tick(world: WorldType): Promise<{ world: WorldType; events
         velocity: {
           x: anima.physics.velocity.x * 0.98,  // Attrito
           y: anima.physics.velocity.y * 0.98,
+          z: anima.physics.velocity.z * 0.98,  // Also apply friction to z
         },
       }
       let newX = anima.position.x + minimalPhysics.velocity.x
@@ -532,7 +550,7 @@ export async function tick(world: WorldType): Promise<{ world: WorldType; events
 
       animae[i] = {
         ...anima,
-        position: { x: newX, y: newY },
+        position: { x: newX, y: newY, z: anima.position.z || 0 },
         physics: minimalPhysics,
         age: anima.age + 1,
       }
@@ -555,7 +573,7 @@ export async function tick(world: WorldType): Promise<{ world: WorldType; events
     const resourceForce = getTotalResourceForce(
       resources,
       updatedAnima.position,
-      updatedAnima.physics.depth
+      updatedAnima.position.z
     )
 
     // Effetti meteo speciali
@@ -593,7 +611,11 @@ export async function tick(world: WorldType): Promise<{ world: WorldType; events
     if (newY < -UNIVERSE_LIMIT) newY = -UNIVERSE_LIMIT
     else if (newY > UNIVERSE_LIMIT) newY = UNIVERSE_LIMIT
 
-    const newPosition = { x: newX, y: newY }
+    const newPosition = {
+      x: newX,
+      y: newY,
+      z: updatedAnima.position.z + newPhysics.velocity.z
+    }
 
     updatedAnima = {
       ...updatedAnima,
@@ -620,7 +642,7 @@ export async function tick(world: WorldType): Promise<{ world: WorldType; events
         resources,
         updatedAnima.position,
         3,
-        updatedAnima.physics.depth
+        updatedAnima.position.z
       )
 
       // Preferisci cibi preferiti
@@ -655,7 +677,7 @@ export async function tick(world: WorldType): Promise<{ world: WorldType; events
 
     // === PROFONDITÀ 2.5D: Esplorazione verticale ===
     // Verifica se l'Anima vuole esplorare altri layer
-    const currentDepth = updatedAnima.physics.depth
+    const currentDepth = updatedAnima.position.z
     const hasResourcesHere = findResourcesNearby(
       resources,
       updatedAnima.position,
@@ -1237,6 +1259,12 @@ export async function tick(world: WorldType): Promise<{ world: WorldType; events
     birthResult.births.length
   )
 
+  // === ADAPTIVE EVOLUTION: Record tick time for performance tracking ===
+  const tickEndTime = Date.now()
+  const tickDuration = tickEndTime - tickStartTime
+  const finalPopulation = animae.filter(a => a.transcendedAtTick === null).length
+  recordTickTime(tickDuration, finalPopulation)
+
   return {
     world: {
       ...world,
@@ -1356,12 +1384,14 @@ function resolveCollisions(animae: AnimaType[]): AnimaType[] {
           position: {
             x: result[i].position.x - nx * pushAmount,
             y: result[i].position.y - ny * pushAmount,
+            z: result[i].position.z,
           },
           physics: {
             ...result[i].physics,
             velocity: {
               x: result[i].physics.velocity.x - nx * pushAmount * 0.5,
               y: result[i].physics.velocity.y - ny * pushAmount * 0.5,
+              z: result[i].physics.velocity.z,
             },
           },
           energy: Math.max(0, result[i].energy - collisionDamage),
@@ -1372,12 +1402,14 @@ function resolveCollisions(animae: AnimaType[]): AnimaType[] {
           position: {
             x: result[j].position.x + nx * pushAmount,
             y: result[j].position.y + ny * pushAmount,
+            z: result[j].position.z,
           },
           physics: {
             ...result[j].physics,
             velocity: {
               x: result[j].physics.velocity.x + nx * pushAmount * 0.5,
               y: result[j].physics.velocity.y + ny * pushAmount * 0.5,
+              z: result[j].physics.velocity.z,
             },
           },
           energy: Math.max(0, result[j].energy - collisionDamage),
@@ -1595,29 +1627,25 @@ function handleBirths(
   const births: AnimaType[] = []
   const updatedAnimae = [...animae]
 
-  // Hard cap check
-  if (animae.length >= WORLD.MAX_POPULATION) {
+  // === ADAPTIVE EVOLUTION: Use dynamic limits instead of hard-coded ===
+  const adaptiveLimits = getAdaptiveLimits()
+  const adaptiveMaxPop = adaptiveLimits.maxPopulation
+  const adaptiveSoftCap = adaptiveLimits.softCapPopulation
+
+  // Hard cap check - now ADAPTIVE!
+  if (animae.length >= adaptiveMaxPop) {
     return { animae: updatedAnimae, births }
   }
 
-  // Soft cap riduce probabilità
-  // POPULATION PRESSURE: curva graduale invece di step singolo
-  // 0-500: 100%, 500-600: 50%, 600-700: 25%, 700-800: 10%, >800: 2%
-  const pop = animae.length
-  const softCap = WORLD.SOFT_CAP_POPULATION // 500
-  const hardCap = WORLD.MAX_POPULATION // 800
-  let softCapModifier: number
-  if (pop < softCap) {
-    softCapModifier = 1.0
-  } else if (pop < softCap + 100) {
-    softCapModifier = 0.5
-  } else if (pop < softCap + 200) {
-    softCapModifier = 0.25
-  } else if (pop < hardCap) {
-    softCapModifier = 0.1
-  } else {
-    softCapModifier = 0.02 // Quasi impossibile sopra hard cap
+  // Check if hardware can support growth
+  if (!canGrow(animae.length)) {
+    return { animae: updatedAnimae, births }
   }
+
+  // === ADAPTIVE POPULATION PRESSURE ===
+  // Uses performance-based modifier instead of fixed curve
+  const pop = animae.length
+  const softCapModifier = getBirthModifierFromPerformance(pop)
 
   // Stagione modifica probabilità
   const seasonModifier = SEASONS[time.season].birthModifier
@@ -2172,8 +2200,8 @@ export function createWorldSnapshot(world: WorldType): {
   animae: {
     id: string
     name: string
-    position: { x: number; y: number }
-    depth: number
+    position: { x: number; y: number; z: number }  // TRUE 3D position!
+    depth: number  // Legacy: kept for compatibility, same as position.z normalized
     energy: number
     size: number
     hue: number
@@ -2243,8 +2271,12 @@ export function createWorldSnapshot(world: WorldType): {
       .map(a => ({
         id: a.id,
         name: a.name,
-        position: { x: Math.round(a.position.x * 10) / 10, y: Math.round(a.position.y * 10) / 10 },
-        depth: a.physics?.depth ?? 0,
+        position: {
+          x: Math.round(a.position.x * 10) / 10,
+          y: Math.round(a.position.y * 10) / 10,
+          z: Math.round((a.position.z ?? 0) * 10) / 10,  // TRUE 3D altitude!
+        },
+        depth: Math.round(((a.position.z ?? 0) / 10) * 100) / 100,  // Normalized -1 to 1 for legacy compatibility
         energy: Math.round(a.energy),
         size: Math.round(a.size * 10) / 10,
         hue: Math.round(a.hue),

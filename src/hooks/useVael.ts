@@ -59,8 +59,8 @@ export interface AnimaVoice {
 export interface AnimaSnapshot {
   id: string
   name: string
-  position: { x: number; y: number }
-  depth: number  // -1=underground, 0=surface, 1=air
+  position: { x: number; y: number; z: number }  // TRUE 3D position! z = altitude (-10 to +20)
+  depth: number  // Legacy normalized depth (-1 to 1) for compatibility
   energy: number
   size: number
   hue: number

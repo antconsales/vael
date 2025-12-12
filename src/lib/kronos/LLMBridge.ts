@@ -688,10 +688,331 @@ export class AnthropicLLMBridge implements ILLMBridge {
 }
 
 // ============================================================================
+// GEMINI IMPLEMENTATION (Google AI)
+// ============================================================================
+
+/**
+ * Rate limiter for API calls
+ * Gemini Free tier: 15 RPM, 1500 req/day
+ */
+class RateLimiter {
+  private timestamps: number[] = []
+  private dailyCount = 0
+  private lastDayReset = Date.now()
+
+  constructor(
+    private maxPerMinute: number = 10,  // Conservative: 10 instead of 15
+    private maxPerDay: number = 500     // Conservative: 500 instead of 1500
+  ) {}
+
+  canMakeRequest(): boolean {
+    const now = Date.now()
+
+    // Reset daily counter if new day
+    if (now - this.lastDayReset > 24 * 60 * 60 * 1000) {
+      this.dailyCount = 0
+      this.lastDayReset = now
+    }
+
+    // Check daily limit
+    if (this.dailyCount >= this.maxPerDay) {
+      console.warn('[RateLimiter] Daily limit reached')
+      return false
+    }
+
+    // Clean old timestamps (older than 1 minute)
+    this.timestamps = this.timestamps.filter(t => now - t < 60000)
+
+    // Check per-minute limit
+    if (this.timestamps.length >= this.maxPerMinute) {
+      console.warn('[RateLimiter] Per-minute limit reached')
+      return false
+    }
+
+    return true
+  }
+
+  recordRequest() {
+    this.timestamps.push(Date.now())
+    this.dailyCount++
+  }
+
+  getStats() {
+    return {
+      requestsThisMinute: this.timestamps.length,
+      requestsToday: this.dailyCount,
+      canRequest: this.canMakeRequest(),
+    }
+  }
+}
+
+/**
+ * Implementation for Google Gemini API.
+ * Uses gemini-1.5-flash for fast, cheap responses.
+ */
+export class GeminiLLMBridge implements ILLMBridge {
+  readonly provider = 'gemini'
+  private apiKey: string
+  private model: string
+  private rateLimiter: RateLimiter
+
+  constructor(config: { apiKey: string; model?: string }) {
+    this.apiKey = config.apiKey
+    this.model = config.model || 'gemini-2.0-flash-exp'
+    this.rateLimiter = new RateLimiter(10, 500)  // 10/min, 500/day
+  }
+
+  isReady(): boolean {
+    return !!this.apiKey && this.rateLimiter.canMakeRequest()
+  }
+
+  async generateNarrative(request: LLMNarrativeRequest): Promise<LLMNarrativeResponse> {
+    if (!this.rateLimiter.canMakeRequest()) {
+      console.log('[GeminiLLMBridge] Rate limited, using stub')
+      const stub = new StubLLMBridge()
+      return stub.generateNarrative(request)
+    }
+
+    const prompt = this.buildPrompt(request)
+
+    try {
+      const response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${this.model}:generateContent?key=${this.apiKey}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: {
+              temperature: 0.8,
+              topP: 0.9,
+              maxOutputTokens: request.maxLength || 300,
+            },
+          }),
+        }
+      )
+
+      this.rateLimiter.recordRequest()
+
+      if (!response.ok) {
+        const errorBody = await response.text()
+        console.error('[GeminiLLMBridge] API Error:', response.status, errorBody)
+        throw new Error(`Gemini error: ${response.status} - ${errorBody}`)
+      }
+
+      const data = await response.json()
+      console.log('[GeminiLLMBridge] Success with model:', this.model)
+      const text = data.candidates?.[0]?.content?.parts?.[0]?.text || ''
+
+      return {
+        success: true,
+        text: text.trim(),
+        metadata: {
+          model: this.model,
+          generatedAt: Date.now(),
+        },
+      }
+    } catch (error) {
+      console.error('[GeminiLLMBridge] Error:', error)
+      const stub = new StubLLMBridge()
+      return stub.generateNarrative(request)
+    }
+  }
+
+  async generateEraName(context: LLMWorldContext): Promise<string> {
+    if (!this.rateLimiter.canMakeRequest()) {
+      const stub = new StubLLMBridge()
+      return stub.generateEraName(context)
+    }
+
+    const prompt = `Genera un nome poetico e breve per un'era in un mondo alieno.
+Era numero: ${context.era}
+Popolazione: ${context.population}
+Mood: ${context.currentMood.dominant}
+Stagione: ${context.season}
+
+Rispondi SOLO con il nome dell'era, niente altro. Esempio: "Era delle Ombre Fluide"
+Nome:`
+
+    try {
+      const response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${this.model}:generateContent?key=${this.apiKey}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: {
+              temperature: 0.9,
+              maxOutputTokens: 50,
+            },
+          }),
+        }
+      )
+
+      this.rateLimiter.recordRequest()
+
+      if (!response.ok) throw new Error('Gemini error')
+
+      const data = await response.json()
+      const text = data.candidates?.[0]?.content?.parts?.[0]?.text || ''
+      return text.trim().split('\n')[0] || `Era ${context.era}`
+    } catch {
+      const stub = new StubLLMBridge()
+      return stub.generateEraName(context)
+    }
+  }
+
+  async generateLegendTitle(profile: LLMAnimaProfile): Promise<string> {
+    const stub = new StubLLMBridge()
+    return stub.generateLegendTitle(profile)
+  }
+
+  /**
+   * Generate a Cosmo UI HUDCard JSON for an event
+   */
+  async generateCosmoNotification(
+    eventType: string,
+    context: LLMWorldContext,
+    language: 'it' | 'en' = 'en'
+  ): Promise<{ title: string; content: string; variant: string } | null> {
+    if (!this.rateLimiter.canMakeRequest()) {
+      return null
+    }
+
+    const prompt = `You are a narrator for VAEL, an alien world with creatures called Animae.
+Generate a brief notification for this event: ${eventType}
+
+Context:
+- Era: ${context.eraName}
+- Population: ${context.population} Animae
+- Mood: ${context.currentMood.dominant}
+- Season: ${context.season}
+
+Reply ONLY with valid JSON, nothing else:
+{"title": "title max 30 chars", "content": "description max 100 chars", "variant": "info|success|warning"}
+
+JSON:`
+
+    try {
+      const response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${this.model}:generateContent?key=${this.apiKey}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: {
+              temperature: 0.7,
+              maxOutputTokens: 100,
+            },
+          }),
+        }
+      )
+
+      this.rateLimiter.recordRequest()
+
+      if (!response.ok) return null
+
+      const data = await response.json()
+      const text = data.candidates?.[0]?.content?.parts?.[0]?.text || ''
+
+      // Parse JSON from response
+      const jsonMatch = text.match(/\{[\s\S]*\}/)
+      if (jsonMatch) {
+        return JSON.parse(jsonMatch[0])
+      }
+      return null
+    } catch {
+      return null
+    }
+  }
+
+  getRateLimitStats() {
+    return this.rateLimiter.getStats()
+  }
+
+  private buildPrompt(request: LLMNarrativeRequest): string {
+    const { type, context, focus, event, style, language = 'en' } = request
+
+    // System prompt: Intelligent sports commentator style
+    let systemPrompt = `You are an eloquent nature documentary narrator for VAEL, an alien world where creatures called Animae evolve, form bonds, and transcend.
+
+STYLE: ${style?.tone === 'scientific' ? 'Scientific observer, like David Attenborough' :
+        style?.tone === 'mystical' ? 'Mystical and poetic, like a wise elder' :
+        style?.tone === 'journalistic' ? 'Engaging sports commentator, exciting and dynamic' :
+        'Warm documentary narrator, thoughtful and observant'}
+
+RULES:
+- Write in English only
+- Be concise: 1-2 sentences maximum
+- NEVER repeat what you said before (see RECENT_NARRATIONS below)
+- Vary your vocabulary and sentence structure
+- Focus on something NEW each time
+- Be specific: mention names, numbers, unique details
+- Sound natural, like a skilled broadcaster`
+
+    // World context
+    let contextPrompt = `
+WORLD STATE:
+- Era: "${context.eraName}" (Era ${context.era})
+- Population: ${context.population} Animae
+- Max Generation: ${context.maxGeneration}
+- Average Energy: ${Math.round(context.averageEnergy)}%
+- Mood: ${context.currentMood.dominant}
+- Time: ${context.cycle}, ${context.season}`
+
+    // Protagonists
+    if (context.protagonists.length > 0) {
+      contextPrompt += '\n\nNOTABLE ANIMAE:'
+      for (const p of context.protagonists.slice(0, 3)) {
+        contextPrompt += `\n- ${p.name} (Gen ${p.generation}, ${p.role}): ${p.emotion}, ${p.recentActivity}`
+      }
+    }
+
+    // Recent narrations to avoid repetition
+    if (context.recentHistory && context.recentHistory.length > 0) {
+      contextPrompt += '\n\nRECENT NARRATIONS (DO NOT REPEAT THESE):'
+      for (const recent of context.recentHistory.slice(-3)) {
+        contextPrompt += `\n- "${recent.slice(0, 80)}..."`
+      }
+    }
+
+    // Task based on type
+    let taskPrompt = ''
+    switch (type) {
+      case 'world_observation':
+        taskPrompt = `Describe something NEW happening in VAEL. Focus on: ${
+          ['a specific Anima\'s behavior', 'the overall atmosphere', 'an interesting interaction',
+           'the environment', 'population dynamics', 'energy levels'][Math.floor(Math.random() * 6)]
+        }. Be fresh and original.`
+        break
+      case 'event_narration':
+        taskPrompt = event
+          ? `Narrate this event: "${event.description}". Make it engaging and specific.`
+          : 'Describe a meaningful moment you observe.'
+        break
+      case 'character_spotlight':
+        taskPrompt = focus
+          ? `Briefly spotlight ${focus.name}, a ${focus.role}. State: ${focus.state}, Emotion: ${focus.emotion}. What makes them unique right now?`
+          : 'Describe a notable Anima you notice.'
+        break
+      case 'poetic_interlude':
+        taskPrompt = 'Share a brief poetic observation about this moment in time.'
+        break
+      default:
+        taskPrompt = 'Offer a unique observation about the world.'
+    }
+
+    return `${systemPrompt}\n\n${contextPrompt}\n\nTASK: ${taskPrompt}\n\nNARRATION:`
+  }
+}
+
+// ============================================================================
 // FACTORY
 // ============================================================================
 
-export type LLMProvider = 'stub' | 'ollama' | 'anthropic'
+export type LLMProvider = 'stub' | 'ollama' | 'anthropic' | 'gemini'
 
 export interface LLMBridgeConfig {
   provider: LLMProvider
@@ -721,6 +1042,16 @@ export function createLLMBridge(config?: LLMBridgeConfig): ILLMBridge {
         return new StubLLMBridge()
       }
       return new AnthropicLLMBridge({
+        apiKey: config.apiKey,
+        model: config.model,
+      })
+
+    case 'gemini':
+      if (!config.apiKey) {
+        console.warn('[LLMBridge] Gemini requires apiKey, using stub')
+        return new StubLLMBridge()
+      }
+      return new GeminiLLMBridge({
         apiKey: config.apiKey,
         model: config.model,
       })

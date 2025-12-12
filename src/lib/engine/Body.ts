@@ -18,7 +18,13 @@ import {
   PhysicsState,
   BiomeType,
   Vector2D,
+  Vector3D,
 } from '../types'
+import {
+  calculateFlightCapability,
+  calculateSwimCapability,
+  calculateDigCapability,
+} from './Physics3D'
 import { APPENDAGES, EVOLUTION, PHYSICS, BIOMES } from './constants'
 import { generateId, randomBetween, randomChance, randomInt, clamp } from './utils'
 
@@ -411,108 +417,160 @@ export function generatePhysicsState(
   const hasWings = body.appendages.some(a => a.type === 'wing')
   const hasFins = body.appendages.some(a => a.type === 'fin')
   const hasRoots = body.appendages.some(a => a.type === 'root')
-  const hasTentacles = body.appendages.some(a => a.type === 'tentacle')
+  const hasTendrils = body.appendages.some(a => a.type === 'tendril')
 
   if (hasWings) baseDepth += 20 + Math.random() * 30  // Vola più in alto
   if (hasFins) baseDepth -= 15 + Math.random() * 20  // Nuota più in basso
   if (hasRoots) baseDepth = -5 + Math.random() * 10  // Ancorato vicino al suolo
-  if (hasTentacles) baseDepth -= 10 + Math.random() * 15  // Creature abissali
+  if (hasTendrils) baseDepth -= 10 + Math.random() * 15  // Creature abissali
 
   // Variazione casuale individuale per evitare clustering
   const depth = baseDepth + (Math.random() - 0.5) * 30
 
+  // Get appendage types for 3D capability calculation
+  const appendageTypes = body.appendages.map(a => a.type)
+
+  // Calculate 3D capabilities based on appendages
+  const flightCapability = calculateFlightCapability(appendageTypes)
+  const swimCapability = calculateSwimCapability(appendageTypes)
+  const digCapability = calculateDigCapability(appendageTypes)
+
+  // Initial target altitude based on capabilities and biome
+  let targetAltitude = 0
+  if (flightCapability > 1) targetAltitude = 3 + Math.random() * 5  // Flyers prefer sky
+  else if (swimCapability > 1 && biome === 'water') targetAltitude = -2 - Math.random() * 3  // Swimmers dive
+  else if (digCapability > 1) targetAltitude = -1 - Math.random() * 2  // Diggers burrow
+
   return {
-    velocity: { x: 0, y: 0 },
-    acceleration: { x: 0, y: 0 },
+    // TRUE 3D: velocity and acceleration now have z component!
+    velocity: { x: 0, y: 0, z: 0 },
+    acceleration: { x: 0, y: 0, z: 0 },
     mass,
     buoyancy,
     friction,
     anchored,
-    depth,
+    // 3D CAPABILITIES - determined by appendages
+    flightCapability,    // Wings enable flight
+    swimCapability,      // Fins enable diving
+    digCapability,       // Claws enable tunneling
+    targetAltitude,      // Where the Anima wants to be in Z
   }
 }
 
 /**
  * Aggiorna lo stato fisico per un tick.
+ * NOW WITH TRUE 3D PHYSICS!
  */
 export function updatePhysics(
   physics: PhysicsState,
   body: Body,
   biome: BiomeType,
-  forces: Vector2D[] = []
+  forces: Vector3D[] = []
 ): PhysicsState {
   if (physics.anchored) {
     // Ancorato - non si muove
-    return { ...physics, velocity: { x: 0, y: 0 }, acceleration: { x: 0, y: 0 } }
+    return { ...physics, velocity: { x: 0, y: 0, z: 0 }, acceleration: { x: 0, y: 0, z: 0 } }
   }
 
   const biomeConfig = BIOMES[biome]
+  const { flightCapability, swimCapability, digCapability, targetAltitude } = physics
 
-  // Accumula forze
-  let totalForce = { x: 0, y: 0 }
+  // Accumula forze 3D
+  let totalForce: Vector3D = { x: 0, y: 0, z: 0 }
 
-  // Gravità (molto leggera in VAEL)
+  // Gravità orizzontale (molto leggera in VAEL)
   totalForce.x += PHYSICS.GRAVITY_DIRECTION.x * PHYSICS.GRAVITY
   totalForce.y += PHYSICS.GRAVITY_DIRECTION.y * PHYSICS.GRAVITY
 
-  // Drift casuale - le Animae fluttuano naturalmente in tutte le direzioni
-  // Questo rende il mondo più "vivo" e distribuisce le Animae nello spazio
+  // Gravità verticale (Z) - modified by flight capability
+  const effectiveGravity = -0.01 * (1 - flightCapability * 0.3)
+  totalForce.z += effectiveGravity
+
+  // Drift casuale 3D - le Animae fluttuano naturalmente
   const driftStrength = (PHYSICS as { DRIFT_STRENGTH?: number }).DRIFT_STRENGTH ?? 2.5
   totalForce.x += (Math.random() - 0.5) * driftStrength * 2
-  totalForce.y += (Math.random() - 0.5) * driftStrength * 2 // Movimento uniforme
+  totalForce.y += (Math.random() - 0.5) * driftStrength * 2
+  totalForce.z += (Math.random() - 0.5) * driftStrength * 0.3  // Vertical drift
 
-  // Drift anche in profondità Z per vero movimento 3D
-  const depthDrift = (Math.random() - 0.5) * driftStrength * 0.5
+  // Altitude seeking behavior - move toward target altitude
+  const altitudeDiff = targetAltitude - physics.velocity.z
+  if (Math.abs(altitudeDiff) > 0.1) {
+    const canAscend = flightCapability > 0
+    const canDescend = true  // Gravity helps
+    const canDive = swimCapability > 0 && (biome === 'water' || biome === 'depths')
+    const canDig = digCapability > 0
 
-  // Galleggiamento (opposta alla gravità)
+    if ((altitudeDiff > 0 && canAscend) || (altitudeDiff < 0 && canDescend)) {
+      const seekStrength = Math.sign(altitudeDiff) * 0.02 * Math.min(Math.abs(altitudeDiff), 1)
+      if (altitudeDiff > 0) {
+        totalForce.z += seekStrength * flightCapability
+      } else if (targetAltitude < 0 && canDive) {
+        totalForce.z += seekStrength * swimCapability
+      } else if (targetAltitude < -2 && canDig) {
+        totalForce.z += seekStrength * digCapability
+      } else {
+        totalForce.z += seekStrength  // Just gravity
+      }
+    }
+  }
+
+  // Galleggiamento (spinge verso l'alto in acqua)
   if (biome === 'water' || biome === 'shallows' || biome === 'depths') {
+    totalForce.z += physics.buoyancy * 0.02
     totalForce.x -= PHYSICS.GRAVITY_DIRECTION.x * physics.buoyancy * 2
     totalForce.y -= PHYSICS.GRAVITY_DIRECTION.y * physics.buoyancy * 2
   }
 
-  // Forze esterne
+  // Forze esterne 3D
   for (const force of forces) {
     totalForce.x += force.x
     totalForce.y += force.y
+    totalForce.z += force.z
   }
 
-  // Accelerazione = Forza / Massa
-  const acceleration = {
+  // Accelerazione 3D = Forza / Massa
+  const acceleration: Vector3D = {
     x: totalForce.x / physics.mass,
     y: totalForce.y / physics.mass,
+    z: totalForce.z / physics.mass,
   }
 
-  // Velocità = Velocità precedente + Accelerazione
-  let velocity = {
+  // Velocità 3D = Velocità precedente + Accelerazione
+  let velocity: Vector3D = {
     x: physics.velocity.x + acceleration.x,
     y: physics.velocity.y + acceleration.y,
+    z: physics.velocity.z + acceleration.z,
   }
 
-  // Drag (resistenza del medium)
+  // Drag 3D (resistenza del medium)
   const dragFactor = 1 - (biomeConfig.viscosity * 0.1)
   velocity.x *= dragFactor
   velocity.y *= dragFactor
+  velocity.z *= dragFactor * 0.95  // Slightly more drag vertically
 
   // Attrito
   velocity.x *= (1 - physics.friction)
   velocity.y *= (1 - physics.friction)
+  velocity.z *= (1 - physics.friction * 0.5)
 
-  // Limita a velocità terminale
-  const speed = Math.sqrt(velocity.x ** 2 + velocity.y ** 2)
+  // Limita a velocità terminale 3D
+  const speed = Math.sqrt(velocity.x ** 2 + velocity.y ** 2 + velocity.z ** 2)
   if (speed > PHYSICS.TERMINAL_VELOCITY) {
     const scale = PHYSICS.TERMINAL_VELOCITY / speed
     velocity.x *= scale
     velocity.y *= scale
+    velocity.z *= scale
   }
 
-  // Aggiorna depth con drift Z (con limiti per evitare che vadano troppo lontano)
-  const newDepth = Math.max(-100, Math.min(100, physics.depth + depthDrift))
+  // Vertical speed limits based on capabilities
+  const maxUpSpeed = flightCapability > 0 ? 0.3 * flightCapability : 0.1
+  const maxDownSpeed = 0.4  // Gravity helps
+  velocity.z = Math.max(-maxDownSpeed, Math.min(maxUpSpeed, velocity.z))
 
   return {
     ...physics,
     velocity,
     acceleration,
-    depth: newDepth,
   }
 }
 
@@ -817,12 +875,12 @@ export function changeDepth(
     return { physics, energyCost: 0, success: false }
   }
 
-  const energyCost = getDepthChangeCost(body, physics.depth, targetDepth)
+  const energyCost = getDepthChangeCost(body, physics.targetAltitude, targetDepth)
 
   return {
     physics: {
       ...physics,
-      depth: targetDepth,
+      targetAltitude: targetDepth,
     },
     energyCost,
     success: true,

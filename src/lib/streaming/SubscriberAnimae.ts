@@ -249,9 +249,14 @@ export function createSubscriberAnima(
   const id = `sub_${subscriberInfo.platform}_${subscriberInfo.username}_${generateId().slice(0, 6)}`
 
   // Posizione spawn speciale (centro o punto divino)
-  const position = spawnPosition || {
+  const position = spawnPosition ? {
+    x: spawnPosition.x,
+    y: spawnPosition.y,
+    z: 0,  // Start at surface level
+  } : {
     x: 40 + randomBetween(-5, 5),  // Centro mondo
     y: 30 + randomBetween(-5, 5),
+    z: 0,  // Start at surface level
   }
 
   // Personalità basata su tier (più carismatica)

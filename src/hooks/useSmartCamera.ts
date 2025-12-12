@@ -90,11 +90,11 @@ export function useSmartCamera(options: UseSmartCameraOptions = {}) {
     cameraAI.current?.setManualPosition({ x, y }, zoom)
   }, [])
 
-  // Convert Camera3D to canvas transform
+  // Convert Camera3D to canvas transform (includes 3D rotation)
   const getCameraTransform = useCallback((
     canvasWidth: number,
     canvasHeight: number
-  ): { x: number; y: number; scale: number } | null => {
+  ): { x: number; y: number; scale: number; tilt: number; orbit: number } | null => {
     const camera = cameraAI.current?.getCamera3D()
     if (!camera) return null
 
@@ -108,6 +108,8 @@ export function useSmartCamera(options: UseSmartCameraOptions = {}) {
       x: canvasWidth / 2 - camera.position.x * baseScale * camera.zoom,
       y: canvasHeight / 2 - camera.position.y * baseScale * camera.zoom,
       scale: baseScale * camera.zoom,
+      tilt: camera.tilt ?? 0,    // 3D vertical rotation
+      orbit: camera.orbit ?? 0,  // 3D horizontal rotation
     }
   }, [worldWidth, worldHeight])
 

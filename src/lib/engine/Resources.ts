@@ -19,6 +19,7 @@ import {
   ResourceVisual,
   Waste,
   Vector2D,
+  Vector3D,
   WorldBounds,
 } from '../types'
 import { RESOURCES, MATERIAL_PROPERTIES, METABOLISM } from './constants'
@@ -582,8 +583,8 @@ export function getTotalResourceForce(
   resources: Resource[],
   position: Vector2D,
   depth: number
-): Vector2D {
-  const totalForce = { x: 0, y: 0 }
+): Vector3D {
+  const totalForce = { x: 0, y: 0, z: 0 }
 
   for (const resource of resources) {
     // Solo risorse allo stesso depth

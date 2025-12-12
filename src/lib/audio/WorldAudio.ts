@@ -81,6 +81,9 @@ const SCALES = {
 // Base frequency for the universe (A = 432Hz for natural resonance)
 const UNIVERSE_FREQ = 432 / 8 // 54Hz - sub-bass foundation
 
+// Binaural frequencies for pleasant, meditative states
+const BINAURAL_OFFSET = 4 // 4Hz = Theta waves (relaxation, meditation)
+
 // ============================================================================
 // WORLD AUDIO CLASS
 // ============================================================================
@@ -95,10 +98,15 @@ export class WorldAudio {
   // Layer oscillators and nodes
   private cosmicOsc: OscillatorNode | null = null
   private cosmicOsc2: OscillatorNode | null = null
+  private cosmicOsc3: OscillatorNode | null = null  // Third harmonic for warmth
+  private cosmicBinauralL: OscillatorNode | null = null  // Binaural left
+  private cosmicBinauralR: OscillatorNode | null = null  // Binaural right
   private cosmicLFO: OscillatorNode | null = null
+  private shimmerOsc: OscillatorNode | null = null  // High sparkle layer
   private natureNoise: AudioBufferSourceNode | null = null
   private natureFilter: BiquadFilterNode | null = null
-  private chorusVoices: Map<string, { osc: OscillatorNode; gain: GainNode }> = new Map()
+  private chorusVoices: Map<string, { osc: OscillatorNode; gain: GainNode; lfo: OscillatorNode }> = new Map()
+  private stereoPanner: StereoPannerNode | null = null
 
   // State
   private isInitialized = false
@@ -213,12 +221,12 @@ export class WorldAudio {
       voices: this.ctx.createGain(),  // Evolved Anima voices from NEAT
     }
 
-    // Set initial volumes
-    this.layers.cosmic.gain.value = 0.3   // Always present, subtle
-    this.layers.nature.gain.value = 0.2   // Weather dependent
-    this.layers.chorus.gain.value = 0.25  // Population dependent
-    this.layers.events.gain.value = 0.4   // Punctuation
-    this.layers.voices.gain.value = 0.35  // Evolved voices - prominent but ambient
+    // Set initial volumes - more balanced for pleasant sound
+    this.layers.cosmic.gain.value = 0.35  // Main foundation - warm and present
+    this.layers.nature.gain.value = 0.15  // Weather - subtle texture
+    this.layers.chorus.gain.value = 0.2   // Animae chorus - ambient pad
+    this.layers.events.gain.value = 0.25  // Events - gentle punctuation
+    this.layers.voices.gain.value = 0.2   // Evolved voices - background texture
 
     // Connect all layers to reverb
     Object.values(this.layers).forEach(layer => {
@@ -230,20 +238,30 @@ export class WorldAudio {
     if (!this.ctx || !this.reverb) return
 
     const sampleRate = this.ctx.sampleRate
-    const length = sampleRate * 3 // 3 seconds of reverb tail
+    const length = sampleRate * 6 // 6 seconds - long, dreamy tail
     const impulse = this.ctx.createBuffer(2, length, sampleRate)
 
     for (let channel = 0; channel < 2; channel++) {
       const data = impulse.getChannelData(channel)
       for (let i = 0; i < length; i++) {
-        // Exponential decay with diffusion
-        const decay = Math.pow(1 - i / length, 1.5)
-        const diffusion = (Math.random() * 2 - 1) * decay
-        // Add some early reflections
-        const earlyReflection = i < sampleRate * 0.1
-          ? Math.sin(i * 0.01) * decay * 0.3
-          : 0
-        data[i] = diffusion * 0.6 + earlyReflection
+        const t = i / length
+        // Slower, more natural exponential decay
+        const decay = Math.pow(1 - t, 2.2)
+        // Rich diffusion with slight modulation
+        const modulation = Math.sin(i * 0.0001) * 0.3 + 1
+        const diffusion = (Math.random() * 2 - 1) * decay * modulation
+        // Early reflections - more complex pattern
+        let earlyReflection = 0
+        if (i < sampleRate * 0.15) {
+          earlyReflection = Math.sin(i * 0.008) * decay * 0.4
+          // Add some subtle echoes
+          if (i > sampleRate * 0.03 && i < sampleRate * 0.08) {
+            earlyReflection += Math.sin(i * 0.012) * decay * 0.2
+          }
+        }
+        // Stereo width - slight difference per channel
+        const stereoOffset = channel === 0 ? 0.02 : -0.02
+        data[i] = (diffusion * 0.5 + earlyReflection) * (1 + stereoOffset)
       }
     }
 
@@ -274,45 +292,107 @@ export class WorldAudio {
   }
 
   // ============================================================================
-  // LAYER 1: COSMIC DRONE
+  // LAYER 1: COSMIC DRONE - Warm, enveloping, meditative
   // ============================================================================
 
   private createCosmicDrone() {
     if (!this.ctx || !this.layers) return
 
-    // Primary oscillator - deep sine wave
+    // Primary oscillator - deep, warm sine wave
     this.cosmicOsc = this.ctx.createOscillator()
     this.cosmicOsc.type = 'sine'
-    this.cosmicOsc.frequency.value = UNIVERSE_FREQ
+    this.cosmicOsc.frequency.value = UNIVERSE_FREQ // 54Hz base
 
-    // Secondary oscillator - fifth above (harmonic)
+    // Second oscillator - perfect fifth above (warm harmony)
     this.cosmicOsc2 = this.ctx.createOscillator()
     this.cosmicOsc2.type = 'sine'
-    this.cosmicOsc2.frequency.value = UNIVERSE_FREQ * 1.5 // Perfect fifth
+    this.cosmicOsc2.frequency.value = UNIVERSE_FREQ * 1.5 // 81Hz - fifth
 
-    // LFO for subtle movement
+    // Third oscillator - octave above (adds brightness without harshness)
+    this.cosmicOsc3 = this.ctx.createOscillator()
+    this.cosmicOsc3.type = 'sine'
+    this.cosmicOsc3.frequency.value = UNIVERSE_FREQ * 2 // 108Hz - octave
+
+    // BINAURAL BEATS - creates theta waves for relaxation (4Hz)
+    // Left ear gets base frequency, right ear gets base + 4Hz
+    const merger = this.ctx.createChannelMerger(2)
+
+    this.cosmicBinauralL = this.ctx.createOscillator()
+    this.cosmicBinauralL.type = 'sine'
+    this.cosmicBinauralL.frequency.value = 110 // A2 - pleasant mid-bass
+
+    this.cosmicBinauralR = this.ctx.createOscillator()
+    this.cosmicBinauralR.type = 'sine'
+    this.cosmicBinauralR.frequency.value = 110 + BINAURAL_OFFSET // 114Hz for 4Hz binaural
+
+    const binauralGainL = this.ctx.createGain()
+    const binauralGainR = this.ctx.createGain()
+    binauralGainL.gain.value = 0.08 // Very subtle
+    binauralGainR.gain.value = 0.08
+
+    this.cosmicBinauralL.connect(binauralGainL)
+    this.cosmicBinauralR.connect(binauralGainR)
+    binauralGainL.connect(merger, 0, 0) // Left channel
+    binauralGainR.connect(merger, 0, 1) // Right channel
+    merger.connect(this.layers.cosmic)
+
+    // SHIMMER layer - very high, very soft sparkle
+    this.shimmerOsc = this.ctx.createOscillator()
+    this.shimmerOsc.type = 'sine'
+    this.shimmerOsc.frequency.value = UNIVERSE_FREQ * 8 // 432Hz - A4
+
+    const shimmerGain = this.ctx.createGain()
+    shimmerGain.gain.value = 0.015 // Barely audible shimmer
+
+    // Shimmer LFO for gentle pulsing
+    const shimmerLFO = this.ctx.createOscillator()
+    shimmerLFO.type = 'sine'
+    shimmerLFO.frequency.value = 0.15 // Gentle pulse
+    const shimmerLFOGain = this.ctx.createGain()
+    shimmerLFOGain.gain.value = 0.01
+    shimmerLFO.connect(shimmerLFOGain)
+    shimmerLFOGain.connect(shimmerGain.gain)
+    shimmerLFO.start()
+
+    this.shimmerOsc.connect(shimmerGain)
+    shimmerGain.connect(this.layers.cosmic)
+
+    // LFO for organic breathing movement
     this.cosmicLFO = this.ctx.createOscillator()
     this.cosmicLFO.type = 'sine'
-    this.cosmicLFO.frequency.value = 0.05 // Very slow modulation
+    this.cosmicLFO.frequency.value = 0.03 // Very slow - like breathing
 
     const lfoGain = this.ctx.createGain()
-    lfoGain.gain.value = 3 // Modulation depth in Hz
+    lfoGain.gain.value = 2 // Subtle pitch modulation
 
-    // Connect LFO to both oscillators
+    // Connect LFO to oscillators for gentle movement
     this.cosmicLFO.connect(lfoGain)
     lfoGain.connect(this.cosmicOsc.frequency)
     lfoGain.connect(this.cosmicOsc2.frequency)
+    lfoGain.connect(this.cosmicOsc3.frequency)
 
-    // Gains for mixing
+    // Gains for warm mixing - emphasize mid frequencies
     const osc1Gain = this.ctx.createGain()
     const osc2Gain = this.ctx.createGain()
-    osc1Gain.gain.value = 0.6
-    osc2Gain.gain.value = 0.3
+    const osc3Gain = this.ctx.createGain()
+    osc1Gain.gain.value = 0.4  // Sub bass - present but not overwhelming
+    osc2Gain.gain.value = 0.25 // Fifth - warmth
+    osc3Gain.gain.value = 0.15 // Octave - gentle brightness
+
+    // Low-pass filter for warmth (removes any harshness)
+    const warmthFilter = this.ctx.createBiquadFilter()
+    warmthFilter.type = 'lowpass'
+    warmthFilter.frequency.value = 300 // Keep it warm and muffled
+    warmthFilter.Q.value = 0.5
 
     this.cosmicOsc.connect(osc1Gain)
     this.cosmicOsc2.connect(osc2Gain)
-    osc1Gain.connect(this.layers.cosmic)
-    osc2Gain.connect(this.layers.cosmic)
+    this.cosmicOsc3.connect(osc3Gain)
+
+    osc1Gain.connect(warmthFilter)
+    osc2Gain.connect(warmthFilter)
+    osc3Gain.connect(warmthFilter)
+    warmthFilter.connect(this.layers.cosmic)
   }
 
   private startCosmicDrone() {
@@ -320,9 +400,13 @@ export class WorldAudio {
 
     this.cosmicOsc.start()
     this.cosmicOsc2.start()
+    this.cosmicOsc3?.start()
+    this.cosmicBinauralL?.start()
+    this.cosmicBinauralR?.start()
+    this.shimmerOsc?.start()
     this.cosmicLFO.start()
 
-    console.log('[WorldAudio] Cosmic drone started - the universe breathes')
+    console.log('[WorldAudio] Cosmic drone started - the universe breathes with warmth')
   }
 
   // ============================================================================
@@ -386,59 +470,64 @@ export class WorldAudio {
         // Fade out molto lento - 3 secondi
         voice.gain.gain.setTargetAtTime(0, now, 3)
         setTimeout(() => {
-          voice.osc.stop()
+          try {
+            voice.osc.stop()
+            voice.lfo.stop()
+          } catch {}
           voice.osc.disconnect()
+          voice.lfo.disconnect()
           voice.gain.disconnect()
           this.chorusVoices.delete(id)
         }, 8000)
       }
     }
 
-    // Add or update voices - pad etereo, non notifiche!
+    // Add or update voices - lush ambient pad, not notifications!
     sampledAnimae.forEach((anima, index) => {
       if (!this.chorusVoices.has(anima.id)) {
-        // Create new ambient pad voice
+        // Create new ambient pad voice with detuning for lushness
         const osc = this.ctx!.createOscillator()
         const gain = this.ctx!.createGain()
 
-        // LFO per vibrato organico (tremolo lento)
+        // LFO for organic tremolo
         const lfo = this.ctx!.createOscillator()
         const lfoGain = this.ctx!.createGain()
 
-        // Frequenza MOLTO più bassa - sub-bass/bass range (27-80 Hz)
-        // UNIVERSE_FREQ è 54Hz, usiamo quello come base senza moltiplicare
+        // Pleasant mid-bass frequencies (110-220 Hz range)
         const scaleIndex = index % scale.length
-        const baseFreq = UNIVERSE_FREQ * scale[scaleIndex] // 54-90 Hz range
-        const hueOffset = (anima.hue / 360) * 5 - 2.5 // ±2.5 Hz - micro variazione
+        const baseFreq = 110 * scale[scaleIndex] // A2 base - warm and pleasant
+        const hueOffset = (anima.hue / 360) * 3 - 1.5 // ±1.5 Hz - micro variation
+        const detuning = (Math.random() - 0.5) * 10 // ±5 cents detuning for width
 
-        // Sempre sine per suono morbido e caldo
+        // Sine wave for warm, soft sound
         osc.type = 'sine'
         osc.frequency.value = baseFreq + hueOffset
+        osc.detune.value = detuning
 
-        // LFO molto lento per respiro organico
+        // Very slow LFO for gentle breathing
         lfo.type = 'sine'
-        lfo.frequency.value = 0.1 + Math.random() * 0.1 // 0.1-0.2 Hz (ogni 5-10 sec)
-        lfoGain.gain.value = 0.01 // Variazione volume molto sottile
+        lfo.frequency.value = 0.08 + Math.random() * 0.04 // 0.08-0.12 Hz
+        lfoGain.gain.value = 0.008 // Very subtle volume variation
 
         lfo.connect(lfoGain)
         lfoGain.connect(gain.gain)
         lfo.start()
 
-        // Fade in MOLTO lento - 4 secondi per sembrare un pad che emerge
+        // Slow fade in - 5 seconds for ethereal emergence
         gain.gain.value = 0
-        const targetVol = 0.02 * (anima.energy / 100) // Volume molto basso
-        gain.gain.setTargetAtTime(targetVol, now, 4)
+        const targetVol = 0.025 * (anima.energy / 100) // Soft volume
+        gain.gain.setTargetAtTime(targetVol, now, 5)
 
         osc.connect(gain)
         gain.connect(this.layers!.chorus)
         osc.start()
 
-        this.chorusVoices.set(anima.id, { osc, gain })
+        this.chorusVoices.set(anima.id, { osc, gain, lfo })
       } else {
-        // Update existing voice - transizioni lentissime
+        // Update existing voice - slow transitions
         const voice = this.chorusVoices.get(anima.id)!
-        const targetGain = 0.02 * (anima.energy / 100)
-        voice.gain.gain.setTargetAtTime(targetGain, now, 2) // 2 sec transition
+        const targetGain = 0.025 * (anima.energy / 100)
+        voice.gain.gain.setTargetAtTime(targetGain, now, 2.5)
       }
     })
   }

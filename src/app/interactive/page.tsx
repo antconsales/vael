@@ -20,6 +20,10 @@ import MetricsPanel from '@/components/MetricsPanel'
 import MapLegend, { LayerVisibility } from '@/components/MapLegend'
 import { DirectMessagePanel, PhaseIndicator, DirectMessageToast } from '@/components/DirectMessagePanel'
 import NeatVizPanel from '@/components/NeatVizPanel'
+import CosmoHUD, { useCosmoUI } from '@/components/CosmoHUD'
+import { getCosmoUIBridge } from '@/lib/cosmo/CosmoUIBridge'
+import { useGeminiNarrator } from '@/hooks/useGeminiNarrator'
+import { useNarratorVoice } from '@/hooks/useNarratorVoice'
 import { WORLD } from '@/lib/engine/constants'
 import { getUnreadMessages, type DirectMessage } from '@/lib/engine'
 
@@ -54,6 +58,32 @@ export default function InteractivePage() {
   const worldAudio = useWorldAudioAutoStart()
 
   const { patterns, updateZoom } = useSemanticZoom()
+
+  // Narrator Voice - Gandalf-style TTS for LLM narrations (ENGLISH)
+  const narratorVoice = useNarratorVoice({
+    language: 'en',
+    rate: 0.8,    // Slightly slow for dramatic effect
+    pitch: 0.65,  // Deep voice like a wise narrator
+    volume: 0.95,
+    enabled: true,
+  })
+
+  // Gemini LLM Narrator - generates poetic narrations (ENGLISH)
+  const geminiStats = stats ? {
+    population: stats.population,
+    era: stats.era,
+    eraName: stats.eraName,
+    tick: stats.tick,
+    averageEnergy: stats.averageEnergy,
+    maxGeneration: stats.maxGeneration,
+    cycle: snapshot?.time.cycle,
+  } : null
+  const { rateLimitStats, triggerNarration } = useGeminiNarrator(geminiStats, {
+    enabled: true,
+    language: 'en',  // English narrations
+    onNarration: narratorVoice.speak,
+  })
+
   const [showSidebar, setShowSidebar] = useState(true)
   const [activePanel, setActivePanel] = useState<PanelType>('info')
   const [neatPanelExpanded, setNeatPanelExpanded] = useState(true)
@@ -165,6 +195,60 @@ export default function InteractivePage() {
     }
   }, [snapshot, updateZoom])
 
+  // Update Cosmo UI Bridge with world state
+  useEffect(() => {
+    if (!snapshot || !stats) return
+
+    const bridge = getCosmoUIBridge()
+
+    // Update world stats badges
+    bridge.addBadge({
+      id: 'world-population',
+      label: `${stats.population} Animae`,
+      variant: 'info',
+      icon: 'user',
+      position: 'top-left',
+    })
+
+    bridge.addBadge({
+      id: 'world-era',
+      label: stats.eraName,
+      variant: 'neutral',
+      icon: 'clock',
+      position: 'top-center',
+    })
+
+    // Average energy ring
+    bridge.setProgressRing({
+      id: 'world-avg-energy',
+      value: stats.averageEnergy,
+      variant: stats.averageEnergy < 30 ? 'error' :
+               stats.averageEnergy < 60 ? 'warning' : 'success',
+      size: 40,
+      showValue: true,
+      label: 'Avg Energy',
+      position: 'bottom-left',
+    })
+  }, [snapshot, stats])
+
+  // Welcome notification on first load
+  const welcomeShownRef = useRef(false)
+  useEffect(() => {
+    if (!snapshot || welcomeShownRef.current) return
+    welcomeShownRef.current = true
+
+    const bridge = getCosmoUIBridge()
+    bridge.addHudCard({
+      title: 'Benvenuto in VAEL',
+      content: 'Osserva le Animae vivere, evolvere, formare legami. Click su un\'Anima per saperne di più.',
+      variant: 'info',
+      icon: 'star',
+      position: 'bottom-right',
+      autoHideAfterSeconds: 8,
+      dismissible: true,
+    })
+  }, [snapshot])
+
   const handleAnimaClick = useCallback(
     (anima: AnimaSnapshot) => {
       const isNewSelection = anima.id !== selectedAnima?.id
@@ -172,6 +256,30 @@ export default function InteractivePage() {
 
       if (isNewSelection) {
         worldAudio.playDiscovery(anima.position)
+
+        // Show Anima info via CosmoUI
+        const bridge = getCosmoUIBridge()
+        bridge.addHudCard({
+          title: anima.name,
+          content: `Gen ${anima.generation} • ${anima.state} • ${Math.round(anima.energy)}% energia`,
+          variant: anima.energy < 30 ? 'warning' : 'success',
+          icon: 'star',
+          position: 'center-right',
+          autoHideAfterSeconds: 5,
+          dismissible: true,
+        })
+
+        // Update Anima-specific progress ring
+        bridge.setProgressRing({
+          id: `anima-${anima.id}-energy`,
+          value: anima.energy,
+          variant: anima.energy < 20 ? 'error' :
+                   anima.energy < 50 ? 'warning' : 'success',
+          size: 48,
+          showValue: true,
+          label: anima.name,
+          position: 'center-right',
+        })
       }
     },
     [selectAnima, selectedAnima, worldAudio]
@@ -273,6 +381,8 @@ export default function InteractivePage() {
                 pseudo3DEnabled={true}
                 currentTick={stats?.tick || 0}
               />
+              {/* Cosmo UI HUD Overlay */}
+              <CosmoHUD />
               <MapLegend
                 activeWeather={snapshot.weather || []}
                 layerVisibility={layerVisibility}

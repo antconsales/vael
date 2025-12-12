@@ -21,6 +21,7 @@ import {
   WeatherType,
   WeatherEffects,
   Vector2D,
+  Vector3D,
   WorldBounds,
   MaterialType,
   AnimaState,
@@ -285,8 +286,8 @@ export function getWeatherAt(
 export function getWeatherForce(
   weather: WeatherEvent[],
   position: Vector2D
-): Vector2D {
-  const totalForce = { x: 0, y: 0 }
+): Vector3D {
+  const totalForce = { x: 0, y: 0, z: 0 }
 
   for (const event of weather) {
     const dist = distance(event.position, position)

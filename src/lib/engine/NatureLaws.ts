@@ -488,7 +488,7 @@ function calculateNicheSimilarity(a: Anima, b: Anima): number {
   factors++
 
   // Stessa profondità = stesso habitat
-  const depthMatch = a.physics?.depth === b.physics?.depth ? 1 : 0.5
+  const depthMatch = a.position.z === b.position.z ? 1 : 0.5
   similarity += depthMatch
   factors++
 

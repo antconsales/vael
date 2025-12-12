@@ -17,6 +17,7 @@ import {
   Anima as AnimaType,
   AnimaId,
   Vector2D,
+  Vector3D,
   Personality,
   Brain,
   Memory,
@@ -45,6 +46,7 @@ import {
   FitnessMetrics,
 } from '../types'
 import { ANIMA, LEARNING, ZONES, METABOLISM, WORLD } from './constants'
+import { calculateEfficiencyBonus } from './AdaptiveEvolution'
 import {
   createQBrain,
   createQState,
@@ -234,6 +236,7 @@ export function createPrimordialAnima(tick: number): AnimaType {
     position: {
       x: randomInt(5, 75),
       y: randomInt(5, 55), // Distribuite su tutto lo spazio verticale
+      z: 0, // Start at surface level (TRUE 3D!)
     },
     energy: ANIMA.INITIAL_ENERGY,
     size: ANIMA.INITIAL_SIZE,
@@ -344,10 +347,13 @@ export function createChildAnima(
   )
 
   // Posizione vicino al genitore
-  const position = clampPosition({
-    x: parent.position.x + randomInt(-3, 3),
-    y: parent.position.y + randomInt(-3, 3),
-  })
+  const position = {
+    ...clampPosition({
+      x: parent.position.x + randomInt(-3, 3),
+      y: parent.position.y + randomInt(-3, 3),
+    }),
+    z: parent.position.z || 0, // Eredita altitudine dal genitore
+  }
 
   // NUOVO: Eredita corpo con appendici e possibili mutazioni
   const currentBiome: BiomeType = parent.currentBiome || 'shallows'
@@ -1129,10 +1135,13 @@ export function executeMove(
   tick: number
 ): AnimaType {
   const speed = Math.min(ANIMA.MAX_SPEED, 1 + anima.personality.curiosity)
-  const newPos = clampPosition({
-    x: anima.position.x + direction.x * speed,
-    y: anima.position.y + direction.y * speed,
-  })
+  const newPos = {
+    ...clampPosition({
+      x: anima.position.x + direction.x * speed,
+      y: anima.position.y + direction.y * speed,
+    }),
+    z: anima.position.z, // Preserve altitude during movement
+  }
 
   return {
     ...anima,
@@ -2606,15 +2615,25 @@ export function calculateFitness(
     environmentalAdaptation = 0.3 + Math.min(0.7, aerialAppendages.length * 0.3)
   }
 
+  // 7. EFFICIENZA COMPUTAZIONALE: Reti neurali compatte = più Animae nel mondo
+  // Questo permette al sistema di supportare più creature se le reti sono efficienti
+  let computationalEfficiency = 0.5 // Default per Animae senza NEAT
+  if (anima.neatGenome) {
+    // Bonus per reti neurali compatte ed efficienti
+    computationalEfficiency = 0.5 + calculateEfficiencyBonus(anima.neatGenome)
+  }
+
   // === CALCOLA FITNESS TOTALE ===
   // Pesi per ogni componente (devono sommare a 1)
+  // ADAPTIVE: L'efficienza computazionale permette più popolazione
   const weights = {
-    survival: 0.25,           // 25% - Sopravvivenza è importante
-    energyEfficiency: 0.20,   // 20% - Gestione energia
-    socialSuccess: 0.15,      // 15% - Relazioni sociali
-    reproductiveSuccess: 0.20,// 20% - Riproduzione è fondamentale
-    culturalContribution: 0.10,// 10% - Cultura e linguaggio
+    survival: 0.22,           // 22% - Sopravvivenza è importante
+    energyEfficiency: 0.18,   // 18% - Gestione energia
+    socialSuccess: 0.13,      // 13% - Relazioni sociali
+    reproductiveSuccess: 0.18,// 18% - Riproduzione è fondamentale
+    culturalContribution: 0.09,// 9% - Cultura e linguaggio
     environmentalAdaptation: 0.10, // 10% - Adattamento ambiente
+    computationalEfficiency: 0.10, // 10% - META: Efficienza rete neurale
   }
 
   const total = clamp(
@@ -2623,7 +2642,8 @@ export function calculateFitness(
     socialSuccess * weights.socialSuccess +
     reproductiveSuccess * weights.reproductiveSuccess +
     culturalContribution * weights.culturalContribution +
-    environmentalAdaptation * weights.environmentalAdaptation,
+    environmentalAdaptation * weights.environmentalAdaptation +
+    computationalEfficiency * weights.computationalEfficiency,
     0,
     1
   )
@@ -2641,6 +2661,7 @@ export function calculateFitness(
       reproductiveSuccess,
       culturalContribution,
       environmentalAdaptation,
+      computationalEfficiency,
     },
     lastCalculatedTick: tick,
     history,
@@ -2771,7 +2792,7 @@ export function processMetabolism(
         x: anima.position.x + randomBetween(-1, 1),
         y: anima.position.y + randomBetween(-1, 1),
       },
-      depth: anima.physics.depth,
+      depth: anima.position.z,
       quantity: Math.floor(metabolism.wasteAccumulated * 10),
       sourceMaterial: metabolism.digesting || 'organic',
       createdAtTick: tick,

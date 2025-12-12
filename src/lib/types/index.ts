@@ -14,6 +14,29 @@ export interface Vector2D {
   y: number
 }
 
+/**
+ * 3D Vector for true spatial movement.
+ * z = altitude/depth: negative = underground/underwater, 0 = surface, positive = air
+ * Range typically: -10 (deep underground/water) to +20 (high sky)
+ */
+export interface Vector3D {
+  x: number
+  y: number
+  z: number  // altitude: -10 to +20
+}
+
+/**
+ * Altitude layer for rendering and behavior.
+ * Determines visual depth and interaction rules.
+ */
+export type AltitudeLayer =
+  | 'underground'  // z < -2: tunnels, caves, deep water
+  | 'underwater'   // -2 <= z < 0: swimming depth
+  | 'surface'      // z == 0: ground level
+  | 'low_air'      // 0 < z <= 3: hovering, jumping
+  | 'sky'          // 3 < z <= 10: flying
+  | 'high_sky'     // z > 10: soaring, rare
+
 export interface WorldBounds {
   minX: number
   minY: number
@@ -277,31 +300,39 @@ export interface PhysicsConstants {
 /**
  * Stato fisico di un'Anima.
  * Ogni Anima ha proprietà fisiche proprie.
+ * NOW WITH TRUE 3D PHYSICS!
  */
 export interface PhysicsState {
-  /** Velocità attuale */
-  velocity: Vector2D
-  /** Accelerazione */
-  acceleration: Vector2D
+  /** Velocità attuale (3D: include movimento verticale) */
+  velocity: Vector3D
+  /** Accelerazione (3D: gravità, spinte verticali) */
+  acceleration: Vector3D
   /** Massa (influenzata da size e body) */
   mass: number
-  /** Galleggiamento (negativo = affonda, positivo = galleggia) */
+  /** Galleggiamento (negativo = affonda, positivo = galleggia/vola) */
   buoyancy: number
   /** Attrito specifico (dipende da appendici) */
   friction: number
   /** Se è ancorato (radici, ventose) */
   anchored: boolean
-  /** Profondità (per 3D simulato: -1=sotterraneo, 0=superficie, 1=aria) */
-  depth: number
+  /** Capacità di volo: 0 = no, 1 = hovering, 2+ = true flight */
+  flightCapability: number
+  /** Capacità di nuoto/immersione: 0 = no, 1 = surface, 2+ = deep diving */
+  swimCapability: number
+  /** Capacità di scavare: 0 = no, 1 = shallow, 2+ = deep tunneling */
+  digCapability: number
+  /** Target altitude - where the Anima wants to be */
+  targetAltitude: number
 }
 
 /**
  * Forza applicata a un'Anima.
  * Usato per correnti, vento, gravità, spinte.
+ * NOW 3D: includes vertical forces (updrafts, gravity, buoyancy)
  */
 export interface Force {
-  /** Direzione e intensità */
-  vector: Vector2D
+  /** Direzione e intensità (3D: z = forza verticale) */
+  vector: Vector3D
   /** Tipo di forza */
   type: ForceType
   /** Durata residua (ticks) */
@@ -763,6 +794,8 @@ export interface FitnessMetrics {
     culturalContribution: number
     /** Quanto bene le appendici si adattano all'ambiente (0-1) */
     environmentalAdaptation: number
+    /** Efficienza computazionale della rete neurale - premia reti compatte (0-1) */
+    computationalEfficiency?: number
   }
 
   /** Tick dell'ultimo calcolo */
@@ -852,7 +885,8 @@ export interface Anima {
   lineage: AnimaId[]
 
   // --- Corpo fisico ---
-  position: Vector2D
+  /** Posizione 3D: x, y = piano orizzontale, z = altitudine (-10 underground, 0 surface, +20 sky) */
+  position: Vector3D
   /** Energia vitale (0-100). A 0 inizia la trascendenza */
   energy: number
   /** Dimensione visiva, cresce con età/esperienza */

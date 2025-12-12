@@ -12,7 +12,7 @@
  * - Appendage-based movement styles
  */
 
-import { Vector2D, Body, PhysicsState, BiomeType } from '../types'
+import { Vector2D, Vector3D, Body, PhysicsState, BiomeType } from '../types'
 import { clamp, randomBetween } from './utils'
 
 // ============================================================================
@@ -422,14 +422,16 @@ export function resolveFluidCollision(
   }
 
   // Nuove velocità
-  const newVelA: Vector2D = {
+  const newVelA: Vector3D = {
     x: physicsA.velocity.x + impulse.x * invMassA * FLUID_PHYSICS.MOMENTUM_TRANSFER,
     y: physicsA.velocity.y + impulse.y * invMassA * FLUID_PHYSICS.MOMENTUM_TRANSFER,
+    z: physicsA.velocity.z, // Preserve z velocity
   }
 
-  const newVelB: Vector2D = {
+  const newVelB: Vector3D = {
     x: physicsB.velocity.x - impulse.x * invMassB * FLUID_PHYSICS.MOMENTUM_TRANSFER,
     y: physicsB.velocity.y - impulse.y * invMassB * FLUID_PHYSICS.MOMENTUM_TRANSFER,
+    z: physicsB.velocity.z, // Preserve z velocity
   }
 
   // Separazione (evita compenetrazione)
@@ -532,6 +534,7 @@ export function applyMovementStyleForces(
     acceleration: {
       x: physics.acceleration.x + fx / physics.mass,
       y: physics.acceleration.y + fy / physics.mass,
+      z: physics.acceleration.z, // Preserve z acceleration
     },
   }
 }

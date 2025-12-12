@@ -46,15 +46,15 @@ export interface SmartCameraConfig {
 }
 
 export const DEFAULT_CAMERA_CONFIG: SmartCameraConfig = {
-  reconsiderInterval: 60,  // ogni secondo a 60fps
-  minShotDuration: 120,    // 2 secondi minimo
-  maxShotDuration: 600,    // 10 secondi massimo
-  interestThreshold: 30,
+  reconsiderInterval: 80,  // Più tempo tra cambi per fluidità
+  minShotDuration: 180,    // 3 secondi minimo per apprezzare la scena
+  maxShotDuration: 480,    // 8 secondi massimo
+  interestThreshold: 25,   // Soglia più bassa per varietà
   eventRecencyWeight: 2.0,
   rarityWeight: 1.5,
   socialWeight: 1.2,
   movementWeight: 0.8,
-  smoothness: 5,
+  smoothness: 3,           // Più smooth per transizioni cinematiche
   cinematicMode: true,
 }
 
@@ -359,12 +359,12 @@ export function findActiveEvents(
       type: 'event',
       position,
       interestScore: score,
-      reason: `Evento: ${event.type}`,
+      reason: `Event: ${event.type}`,
       involvedAnimae,
       suggestedDuration: event.type === 'transcendence' ? 300 : 180,
-      suggestedShot: score > 70 ? 'close' : 'medium',
-      suggestedZoom: score > 70 ? 2.0 : 1.5,
-      suggestedHeight: event.type === 'transcendence' ? 0.3 : 0.5,
+      suggestedShot: score > 70 ? 'medium' : 'wide',  // More cinematic, less zoom
+      suggestedZoom: score > 70 ? 1.2 : 0.9,  // Reduced from 2.0/1.5
+      suggestedHeight: event.type === 'transcendence' ? 0.4 : 0.6,
     })
   }
 
@@ -386,17 +386,21 @@ export function findWorldOverviewSubject(
     y: world.animae.reduce((sum, a) => sum + a.position.y, 0) / world.animae.length,
   }
 
-  // Varietà di shot panoramici
+  // Variety of panoramic shots - more dramatic 3D angles
   const overviewTypes: Array<{
     tilt: number
     orbit: number
     zoom: number
     reason: string
   }> = [
-    { tilt: 30, orbit: 0, zoom: 0.3, reason: 'Vista dall\'alto' },
-    { tilt: 15, orbit: 45, zoom: 0.4, reason: 'Vista obliqua' },
-    { tilt: 0, orbit: 90, zoom: 0.35, reason: 'Vista laterale' },
-    { tilt: 25, orbit: -30, zoom: 0.5, reason: 'Panoramica ampia' },
+    { tilt: 45, orbit: 0, zoom: 0.25, reason: 'Bird\'s eye view' },
+    { tilt: 20, orbit: 60, zoom: 0.3, reason: 'Sweeping panorama' },
+    { tilt: 10, orbit: 120, zoom: 0.35, reason: 'Rotating overview' },
+    { tilt: 35, orbit: -45, zoom: 0.28, reason: 'Dramatic aerial' },
+    { tilt: 5, orbit: 180, zoom: 0.32, reason: 'Reverse angle' },
+    { tilt: 50, orbit: 30, zoom: 0.22, reason: 'Cosmic overview' },
+    { tilt: 15, orbit: -90, zoom: 0.38, reason: 'Wide landscape' },
+    { tilt: 40, orbit: 90, zoom: 0.26, reason: 'Side aerial' },
   ]
 
   const selected = overviewTypes[Math.floor(Math.random() * overviewTypes.length)]
@@ -405,13 +409,13 @@ export function findWorldOverviewSubject(
     id: `world_overview_${Date.now()}`,
     type: 'world',
     position: center,
-    interestScore: 40 + Math.random() * 20, // Base score per panoramica
+    interestScore: 65 + Math.random() * 25, // Higher base score for panoramics
     reason: selected.reason,
     involvedAnimae: world.animae.map(a => a.id),
-    suggestedDuration: 400 + Math.random() * 200, // 4-6 secondi
+    suggestedDuration: 500 + Math.random() * 300, // 5-8 seconds for panoramics
     suggestedShot: 'world_overview',
     suggestedZoom: selected.zoom,
-    suggestedHeight: 0.8,
+    suggestedHeight: 0.85,
     suggestedTilt: selected.tilt,
     suggestedOrbit: selected.orbit,
   }
@@ -461,7 +465,7 @@ export function findNeuralWebSubject(
     type: 'neural_web',
     position: center,
     interestScore: 50 + bestHub.connections * 8 + activityBonus,
-    reason: `Rete sociale di ${bestHub.anima.name} (${bestHub.connections} connessioni)`,
+    reason: `Social network of ${bestHub.anima.name} (${bestHub.connections} connections)`,
     involvedAnimae: [bestHub.anima.id, ...connectedIds],
     suggestedDuration: 350 + bestHub.connections * 30,
     suggestedShot: 'neural_focus',
@@ -487,7 +491,7 @@ export function findDepthLayerSubject(
   }
 
   for (const anima of world.animae) {
-    const depth = anima.physics?.depth ?? 0
+    const depth = anima.position.z ?? 0
     if (depth > 50) layers.sky.push(anima)
     else if (depth < -20) layers.depths.push(anima)
     else layers.surface.push(anima)
@@ -512,9 +516,9 @@ export function findDepthLayerSubject(
   }
 
   const layerConfig = {
-    sky: { tilt: 45, orbit: 10, reason: 'Creature del cielo' },
-    surface: { tilt: 0, orbit: 0, reason: 'Vita in superficie' },
-    depths: { tilt: -30, orbit: -15, reason: 'Creature degli abissi' },
+    sky: { tilt: 45, orbit: 10, reason: 'Creatures of the sky' },
+    surface: { tilt: 0, orbit: 0, reason: 'Life on the surface' },
+    depths: { tilt: -30, orbit: -15, reason: 'Creatures of the deep' },
   }
 
   const config = layerConfig[bestLayer[0] as keyof typeof layerConfig]
@@ -632,12 +636,12 @@ export class SmartCameraAI {
       type: 'event',
       position: event.location,
       interestScore: 100,
-      reason: `Diretto: ${event.type}`,
+      reason: `Directed: ${event.type}`,
       involvedAnimae: event.subjects || [],
       suggestedDuration: 300,
-      suggestedShot: event.importance >= 80 ? 'extreme_close' : 'close',
-      suggestedZoom: event.importance >= 80 ? 3.0 : 2.0,
-      suggestedHeight: event.importance >= 80 ? 0.2 : 0.4,
+      suggestedShot: event.importance >= 80 ? 'medium' : 'wide',  // More cinematic
+      suggestedZoom: event.importance >= 80 ? 1.3 : 1.0,  // Reduced from 3.0/2.0
+      suggestedHeight: event.importance >= 80 ? 0.4 : 0.5,
     }
 
     this.transitionToSubject(subject, 0)
@@ -708,10 +712,17 @@ export class SmartCameraAI {
     // Collect all potential subjects
     const subjects: CameraSubject[] = []
 
-    // Individual Animae
+    // Individual Animae - con zoom più moderato per varietà visiva
     for (const anima of world.animae) {
       const interest = calculateAnimaInterest(anima, world, recentEvents, this.config)
       if (interest >= this.config.interestThreshold) {
+        // Zoom più variegato: non sempre super close-up
+        // interest 70+ = close (1.4), 50-70 = medium (1.0), <50 = wide (0.7)
+        const suggestedZoom = interest > 70 ? 1.4 :
+                              interest > 50 ? 1.0 : 0.7
+        const suggestedShot: ShotType = interest > 70 ? 'close' :
+                              interest > 50 ? 'medium' : 'wide'
+
         subjects.push({
           id: anima.id,
           type: 'anima',
@@ -719,9 +730,9 @@ export class SmartCameraAI {
           interestScore: interest,
           reason: `${anima.name} (${anima.state})`,
           involvedAnimae: [anima.id],
-          suggestedDuration: 180 + interest * 3,
-          suggestedShot: interest > 70 ? 'close' : 'medium',
-          suggestedZoom: interest > 70 ? 2.0 : 1.2,
+          suggestedDuration: 200 + interest * 2,  // Durata moderata
+          suggestedShot,
+          suggestedZoom,
           suggestedHeight: 0.5,
         })
       }
@@ -735,20 +746,27 @@ export class SmartCameraAI {
     const eventSubjects = findActiveEvents(world, recentEvents)
     subjects.push(...eventSubjects)
 
-    // === CINEMATIC SHOTS ===
+    // === CINEMATIC SHOTS - AUMENTATO PER PIÙ VARIETÀ E ZOOM OUT ===
 
-    // World Overview (documentario) - ogni tanto mostra l'universo intero
-    // Probabilità basata su tempo dall'ultimo overview
+    // World Overview (documentario) - MOLTO più frequente per intrattenimento
+    // Zoom out panoramico è fondamentale per stream/video
     const lastOverview = this.recentSubjects.find(s => s.type === 'world')
-    const overviewProbability = lastOverview ? 0.05 : 0.15
+    const ticksSinceOverview = lastOverview ?
+      (this.recentSubjects.indexOf(lastOverview) || 0) : 10
+    // INCREASED: Base probability 0.35 (was 0.15), max 0.7 (was 0.5)
+    const overviewProbability = Math.min(0.7, 0.35 + ticksSinceOverview * 0.08)
     if (Math.random() < overviewProbability) {
       const worldOverview = findWorldOverviewSubject(world)
-      if (worldOverview) subjects.push(worldOverview)
+      if (worldOverview) {
+        // BOOSTED score to compete with events
+        worldOverview.interestScore = Math.max(75, worldOverview.interestScore + 20)
+        subjects.push(worldOverview)
+      }
     }
 
     // Neural Web (rete sociale) - osserva i cluster di connessioni
     const lastNeural = this.recentSubjects.find(s => s.type === 'neural_web')
-    const neuralProbability = lastNeural ? 0.08 : 0.12
+    const neuralProbability = lastNeural ? 0.12 : 0.25
     if (Math.random() < neuralProbability) {
       const neuralWeb = findNeuralWebSubject(world, recentEvents)
       if (neuralWeb) subjects.push(neuralWeb)
@@ -756,10 +774,23 @@ export class SmartCameraAI {
 
     // Depth Layer (esplorazione 3D) - viaggio nelle profondità
     const lastDepth = this.recentSubjects.find(s => s.type === 'depth_layer')
-    const depthProbability = lastDepth ? 0.06 : 0.10
+    const depthProbability = lastDepth ? 0.10 : 0.20
     if (Math.random() < depthProbability) {
       const depthLayer = findDepthLayerSubject(world)
       if (depthLayer) subjects.push(depthLayer)
+    }
+
+    // === ZOOM OUT FORZATO: Se ultimi 2 shot erano tutti close, forza overview ===
+    // Threshold lowered to 0.8 since we reduced zoom levels
+    const recentZooms = this.recentSubjects.slice(-2).map(s => s.suggestedZoom || 1.0)
+    const allCloseUps = recentZooms.length >= 2 && recentZooms.every(z => z > 0.8)
+    if (allCloseUps) {
+      const forcedOverview = findWorldOverviewSubject(world)
+      if (forcedOverview) {
+        forcedOverview.interestScore = 95 // Alta priorità - wins over most subjects
+        subjects.push(forcedOverview)
+        console.log('[SmartCameraAI] Forcing panoramic view after close-ups')
+      }
     }
 
     // Sort by interest
