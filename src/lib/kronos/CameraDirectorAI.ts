@@ -189,15 +189,15 @@ export class CameraDirectorAI {
 
       if (!response.ok) {
         const error = await response.text()
-        console.error('[CameraDirectorAI] API error:', response.status, error)
 
-        // Handle rate limit (429)
+        // FIX: Quieter error logging
         if (response.status === 429) {
-          // Parse retry time from error if available, default to 30 seconds
           const retryMatch = error.match(/retry in ([\d.]+)s/)
           const retrySeconds = retryMatch ? parseFloat(retryMatch[1]) : 30
-          this.rateLimitedUntil = Date.now() + (retrySeconds * 1000) + 5000 // Add 5s buffer
-          console.log('[CameraDirectorAI] Rate limited, will use fallback for', Math.round(retrySeconds + 5), 'seconds')
+          this.rateLimitedUntil = Date.now() + (retrySeconds * 1000) + 5000
+          console.warn('[CameraDirectorAI] Rate limited - fallback for', Math.round(retrySeconds + 5), 's')
+        } else if (response.status === 404) {
+          console.warn('[CameraDirectorAI] Model not found')
         }
 
         return null

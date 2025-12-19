@@ -112,11 +112,16 @@ export default function InteractivePage() {
 
   // Layer visibility state
   const [layerVisibility, setLayerVisibility] = useState<LayerVisibility>({
+    // Core layers
     animae: true,
     resourcesOrganic: true,
     resourcesInorganic: true,
     resourcesAlien: true,
     weather: true,
+    // Advanced layers (PR #6)
+    cognition: false,
+    culture: false,
+    narrative: true,
   })
 
   const handleLayerToggle = useCallback((layer: keyof LayerVisibility) => {
@@ -151,7 +156,7 @@ export default function InteractivePage() {
         position: a.position,
         hue: a.hue,
         generation: a.generation,
-        // Segnali neurali per voci evolute (emergenti da rete NEAT)
+        // Neural signals for evolved voices (from NEAT network)
         signals: a.signals,
       })),
     }

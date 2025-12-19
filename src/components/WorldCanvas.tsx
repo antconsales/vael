@@ -320,11 +320,16 @@ const DEFAULT_BOUNDS: WorldBounds = {
 
 // Default layer visibility - mostra tutto
 const DEFAULT_LAYER_VISIBILITY: LayerVisibility = {
+  // Core layers
   animae: true,
   resourcesOrganic: true,
   resourcesInorganic: true,
   resourcesAlien: true,
   weather: true,
+  // Advanced layers (PR #6) - off by default for performance
+  cognition: false,
+  culture: false,
+  narrative: true,  // narrative highlights enabled by default
 }
 
 export default function WorldCanvas({
@@ -2227,7 +2232,19 @@ function executeRenderInstruction(
           ctx.closePath()
         }
         if (data.fill) {
-          ctx.fillStyle = data.color as string
+          // FIX: Use vertical gradient for aurora to avoid hard edges
+          if (data.useGradient && points.length > 0) {
+            const minY = Math.min(...points.map(p => p.y))
+            const maxY = data.bottomY as number ?? 0
+            const gradient = ctx.createLinearGradient(0, minY, 0, maxY)
+            const baseColor = data.color as string
+            gradient.addColorStop(0, baseColor)
+            gradient.addColorStop(0.3, baseColor.replace(/[\d.]+\)$/, '0.15)'))
+            gradient.addColorStop(1, baseColor.replace(/[\d.]+\)$/, '0)'))
+            ctx.fillStyle = gradient
+          } else {
+            ctx.fillStyle = data.color as string
+          }
           ctx.fill()
         } else {
           ctx.strokeStyle = data.color as string

@@ -1,33 +1,31 @@
 /**
- * VAEL - Chat Integration API
+ * @deprecated Use POST /api/action with { action: 'chat', ... } instead
  *
- * Endpoint per ricevere comandi chat da bot esterni (Twitch, YouTube, TikTok).
+ * VAEL - Chat Integration API (DEPRECATED)
  *
- * POST /api/chat
- * Body: {
- *   platform: 'twitch' | 'youtube' | 'tiktok',
- *   username: string,
- *   message: string,
- *   userId?: string,
- *   badges?: string[],  // Per Twitch subscriber/mod badges
- *   amount?: number,    // Per donazioni/bits/superchat
- *   type?: 'message' | 'donation' | 'subscription' | 'bits' | 'superchat' | 'gift'
- * }
- *
- * Comandi supportati:
- * - !spawn [traits] - Spawn una nuova Anima (solo donatori/sub)
- * - !energy [zone] - Dona energia a una zona
- * - !observe [name] - Osserva un'Anima specifica
- * - !stats - Mostra statistiche mondo
- * - !help - Lista comandi
+ * This endpoint is deprecated and will be removed in a future version.
+ * Please migrate to the unified /api/action endpoint.
  */
 
 import { NextRequest, NextResponse } from 'next/server'
-import { chatStore, processCommand, addBoost } from '@/lib/chatStore'
+
+const DEPRECATION_WARNING = 'DEPRECATED: /api/chat will be removed. Use POST /api/action with { action: "chat", ... } instead.'
 
 export async function POST(request: NextRequest) {
+  console.warn(`[DEPRECATED] ${DEPRECATION_WARNING}`)
+
   try {
     const body = await request.json()
+
+    // Forward to unified action endpoint
+    const actionBody = {
+      action: 'chat',
+      ...body,
+    }
+
+    // Use internal handler directly to avoid extra HTTP call
+    const { chatStore, processCommand, addBoost } = await import('@/lib/chatStore')
+
     const {
       platform,
       username,
@@ -41,15 +39,14 @@ export async function POST(request: NextRequest) {
     // Validate required fields
     if (!platform || !username || !message) {
       return NextResponse.json(
-        { success: false, error: 'Missing required fields: platform, username, message' },
+        { success: false, error: 'Missing required fields: platform, username, message', deprecated: DEPRECATION_WARNING },
         { status: 400 }
       )
     }
 
-    // Validate platform
     if (!['twitch', 'youtube', 'tiktok'].includes(platform)) {
       return NextResponse.json(
-        { success: false, error: 'Invalid platform. Must be twitch, youtube, or tiktok' },
+        { success: false, error: 'Invalid platform', deprecated: DEPRECATION_WARNING },
         { status: 400 }
       )
     }
@@ -68,6 +65,7 @@ export async function POST(request: NextRequest) {
         success: true,
         type: 'boost',
         data: boostResult,
+        deprecated: DEPRECATION_WARNING,
       })
     }
 
@@ -91,10 +89,11 @@ export async function POST(request: NextRequest) {
         success: true,
         type: 'command',
         data: commandResult,
+        deprecated: DEPRECATION_WARNING,
       })
     }
 
-    // Regular message - just store for display
+    // Regular message
     chatStore.addMessage({
       platform,
       username,
@@ -105,21 +104,23 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       success: true,
       type: 'message',
+      deprecated: DEPRECATION_WARNING,
     })
 
   } catch (error) {
     console.error('[CHAT API] Error:', error)
     return NextResponse.json(
-      { success: false, error: 'Internal server error' },
+      { success: false, error: 'Internal server error', deprecated: DEPRECATION_WARNING },
       { status: 500 }
     )
   }
 }
 
-// GET endpoint for debugging
 export async function GET() {
   return NextResponse.json({
     status: 'ok',
+    deprecated: DEPRECATION_WARNING,
+    migrate_to: 'POST /api/action with { action: "chat", platform, username, message, ... }',
     commands: [
       '!spawn - Spawn a new Anima (subscribers/donators)',
       '!energy [zone] - Gift energy to a zone',
@@ -127,6 +128,5 @@ export async function GET() {
       '!stats - Show world statistics',
       '!help - Show available commands',
     ],
-    platforms: ['twitch', 'youtube', 'tiktok'],
   })
 }

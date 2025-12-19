@@ -795,9 +795,13 @@ export class GeminiLLMBridge implements ILLMBridge {
       this.rateLimiter.recordRequest()
 
       if (!response.ok) {
-        const errorBody = await response.text()
-        console.error('[GeminiLLMBridge] API Error:', response.status, errorBody)
-        throw new Error(`Gemini error: ${response.status} - ${errorBody}`)
+        // FIX: Quieter error logging to avoid console spam
+        if (response.status === 429) {
+          console.warn('[GeminiLLMBridge] Rate limited - using fallback')
+        } else if (response.status === 404) {
+          console.warn('[GeminiLLMBridge] Model not found:', this.model)
+        }
+        throw new Error(`Gemini error: ${response.status}`)
       }
 
       const data = await response.json()

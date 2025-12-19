@@ -625,9 +625,9 @@ function drawAnima(
   // === TRUE 3D POSITION CALCULATION ===
   const z = anima.displayZ ?? 0  // Altitude: -10 (underground) to +20 (high sky)
 
-  // Visual Y offset: flying Animae appear higher on screen
-  // Surface (z=0) is baseline, positive z moves up visually
-  const altitudeYOffset = z * scaleY * 0.5  // Higher = visually higher
+  // Visual Y offset: SUBTLE - flying Animae appear slightly higher
+  // Reduced from 0.5 to 0.15 for cleaner look
+  const altitudeYOffset = z * scaleY * 0.15  // Subtle altitude effect
 
   // Size scaling: closer to camera (higher altitude) = larger
   // Range from 0.8 (deep underground) to 1.3 (high sky)
@@ -666,21 +666,21 @@ function drawAnima(
     return
   }
 
-  // === LOD LOW: Cerchio con glow semplice ===
+  // === LOD LOW: Cerchio con glow RIDOTTO ===
   if (lodLevel === 'LOW') {
     const radius = Math.max(2, (4 + anima.size * 2.5) * Math.min(scaleX, scaleY) / 8 * altitudeScale)
     const hue = anima.hue
     const saturation = 60 + (anima.energy / 100) * 20
     const lightness = 50 + (anima.energy / 100) * 20
 
-    // Glow semplice
-    const glow = ctx.createRadialGradient(x, y, 0, x, y, radius * 3)
-    glow.addColorStop(0, `hsla(${hue}, ${saturation}%, ${lightness}%, ${0.7 * effectiveBrightness})`)
-    glow.addColorStop(0.5, `hsla(${hue}, ${saturation}%, ${lightness}%, ${0.2 * effectiveBrightness})`)
+    // Glow RIDOTTO
+    const glow = ctx.createRadialGradient(x, y, 0, x, y, radius * 1.5)
+    glow.addColorStop(0, `hsla(${hue}, ${saturation}%, ${lightness}%, ${0.4 * effectiveBrightness})`)
+    glow.addColorStop(0.7, `hsla(${hue}, ${saturation}%, ${lightness}%, ${0.1 * effectiveBrightness})`)
     glow.addColorStop(1, `hsla(${hue}, ${saturation}%, ${lightness}%, 0)`)
 
     ctx.beginPath()
-    ctx.arc(x, y, radius * 3, 0, Math.PI * 2)
+    ctx.arc(x, y, radius * 1.5, 0, Math.PI * 2)
     ctx.fillStyle = glow
     ctx.fill()
 
@@ -737,13 +737,12 @@ function drawAnima(
   const saturation = 65 + (anima.energy / 100) * 25
   const lightness = 45 + (anima.energy / 100) * 25
 
-  // OUTER GLOW (larger, softer) - solo per FULL LOD
+  // OUTER GLOW (REDUCED for cleaner look)
   if (lodLevel === 'FULL') {
-    const outerGlowSize = Math.max(4, radius * 5 * (morph.glowRadius || 1.0))
+    const outerGlowSize = Math.max(4, radius * 2 * (morph.glowRadius || 1.0))
     const outerGradient = ctx.createRadialGradient(x, y, 0, x, y, outerGlowSize)
-    outerGradient.addColorStop(0, `hsla(${hue}, ${saturation}%, ${lightness}%, ${0.6 * effectiveBrightness})`)
-    outerGradient.addColorStop(0.2, `hsla(${hue}, ${saturation}%, ${lightness}%, ${0.3 * effectiveBrightness})`)
-    outerGradient.addColorStop(0.5, `hsla(${hue}, ${saturation * 0.8}%, ${lightness}%, ${0.1 * effectiveBrightness})`)
+    outerGradient.addColorStop(0, `hsla(${hue}, ${saturation}%, ${lightness}%, ${0.2 * effectiveBrightness})`)
+    outerGradient.addColorStop(0.5, `hsla(${hue}, ${saturation}%, ${lightness}%, ${0.05 * effectiveBrightness})`)
     outerGradient.addColorStop(1, `hsla(${hue}, ${saturation}%, ${lightness}%, 0)`)
 
     ctx.beginPath()
@@ -752,11 +751,11 @@ function drawAnima(
     ctx.fill()
   }
 
-  // INNER GLOW (brighter core) - per FULL e MEDIUM
-  const innerGlowSize = radius * (lodLevel === 'FULL' ? 2.5 : 2.0)
+  // INNER GLOW (REDUCED)
+  const innerGlowSize = radius * (lodLevel === 'FULL' ? 1.5 : 1.3)
   const innerGradient = ctx.createRadialGradient(x, y, 0, x, y, innerGlowSize)
-  innerGradient.addColorStop(0, `hsla(${hue}, ${saturation}%, ${Math.min(90, lightness + 30)}%, ${0.9 * effectiveBrightness})`)
-  innerGradient.addColorStop(0.4, `hsla(${hue}, ${saturation}%, ${lightness + 10}%, ${0.5 * effectiveBrightness})`)
+  innerGradient.addColorStop(0, `hsla(${hue}, ${saturation}%, ${Math.min(90, lightness + 30)}%, ${0.5 * effectiveBrightness})`)
+  innerGradient.addColorStop(0.5, `hsla(${hue}, ${saturation}%, ${lightness + 10}%, ${0.2 * effectiveBrightness})`)
   innerGradient.addColorStop(1, `hsla(${hue}, ${saturation}%, ${lightness}%, 0)`)
 
   ctx.beginPath()

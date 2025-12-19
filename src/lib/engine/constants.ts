@@ -8,6 +8,54 @@
  */
 
 // ============================================================================
+// FEATURE FLAGS - Enable/disable experimental features
+// ============================================================================
+
+export const FEATURES = {
+  /**
+   * Tool System - Crafting, artifacts, and monuments
+   * Status: IMPLEMENTED but NOT INTEGRATED into game loop
+   * When enabled: Animae can create and use tools
+   */
+  TOOL_SYSTEM: false,
+
+  /**
+   * Infinite World - Procedural chunk-based world expansion
+   * Status: IMPLEMENTED but NOT INTEGRATED
+   * When enabled: World expands as Animae explore edges
+   */
+  INFINITE_WORLD: false,
+
+  /**
+   * HLS Streaming - Server-side rendering and Twitch/YouTube streaming
+   * Status: PARTIAL - code exists but FFmpeg integration incomplete
+   * When enabled: Enables streaming endpoints and server rendering
+   */
+  HLS_STREAMING: false,
+
+  /**
+   * Streaming Platform Integration - Twitch/YouTube chat commands and events
+   * Status: IMPLEMENTED
+   * When enabled: Chat commands (!spawn, !energy) work in simulation
+   */
+  STREAMING_INTEGRATION: true,
+
+  /**
+   * Theory of Mind - Animae model other Animae's mental states
+   * Status: ACTIVE but performance-heavy
+   * When disabled: Simplifies social decisions
+   */
+  THEORY_OF_MIND: true,
+
+  /**
+   * Dreams Impact Behavior - Dreaming affects decision making
+   * Status: DREAMS PROCESSED but NOT IMPACTING behavior (TODO)
+   * When enabled: Dreams should modify weights/Q-values
+   */
+  DREAMS_IMPACT_BEHAVIOR: false,
+} as const
+
+// ============================================================================
 // TEMPO
 // ============================================================================
 
@@ -442,8 +490,8 @@ export const PHYSICS = {
   /** Direzione gravità default (può cambiare!) */
   GRAVITY_DIRECTION: { x: 0, y: 0 },
 
-  /** Forza casuale che fa fluttuare le Animae (drift) */
-  DRIFT_STRENGTH: 0.8,
+  /** Forza casuale che fa fluttuare le Animae (drift) - INCREASED for more movement */
+  DRIFT_STRENGTH: 1.8,
 
   /** Attrito base */
   BASE_FRICTION: 0.12,

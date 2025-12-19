@@ -372,49 +372,336 @@ export function findActiveEvents(
 }
 
 /**
+ * Calculate population spread (bounding box and metrics).
+ * Used for auto-zoom: zoom out when spread, zoom in when clustered.
+ */
+export function calculatePopulationSpread(world: World): {
+  center: Vector2D
+  boundingBox: { minX: number; maxX: number; minY: number; maxY: number }
+  spread: number // 0-1 normalized (0 = tight cluster, 1 = max spread)
+  density: number // animae per unit area
+} {
+  const animae = world.animae
+  if (animae.length === 0) {
+    return {
+      center: { x: world.width / 2, y: world.height / 2 },
+      boundingBox: { minX: 0, maxX: world.width, minY: 0, maxY: world.height },
+      spread: 0.5,
+      density: 0,
+    }
+  }
+
+  // Calculate center of mass
+  const center = {
+    x: animae.reduce((sum, a) => sum + a.position.x, 0) / animae.length,
+    y: animae.reduce((sum, a) => sum + a.position.y, 0) / animae.length,
+  }
+
+  // Calculate bounding box
+  const boundingBox = {
+    minX: Math.min(...animae.map(a => a.position.x)),
+    maxX: Math.max(...animae.map(a => a.position.x)),
+    minY: Math.min(...animae.map(a => a.position.y)),
+    maxY: Math.max(...animae.map(a => a.position.y)),
+  }
+
+  // Calculate spread (normalized 0-1)
+  const boxWidth = boundingBox.maxX - boundingBox.minX
+  const boxHeight = boundingBox.maxY - boundingBox.minY
+  const maxPossibleSpread = Math.sqrt(world.width ** 2 + world.height ** 2)
+  const currentSpread = Math.sqrt(boxWidth ** 2 + boxHeight ** 2)
+  const spread = Math.min(1, currentSpread / maxPossibleSpread)
+
+  // Calculate density
+  const area = Math.max(1, boxWidth * boxHeight)
+  const density = animae.length / area
+
+  return { center, boundingBox, spread, density }
+}
+
+/**
+ * Calculate optimal zoom level based on population spread.
+ * Zoom out when Animae spread out, zoom in when they cluster.
+ */
+export function calculateAutoZoom(
+  spread: number,
+  animaeCount: number,
+  minZoom: number = 0.3,
+  maxZoom: number = 1.2
+): number {
+  // Base zoom inversely proportional to spread
+  // spread 0 (tight cluster) -> high zoom
+  // spread 1 (max spread) -> low zoom
+  const spreadFactor = 1 - spread * 0.7 // 1.0 to 0.3
+
+  // Population factor: more animae -> slightly zoom out
+  const popFactor = Math.max(0.7, 1 - (animaeCount / 500) * 0.3)
+
+  const targetZoom = maxZoom * spreadFactor * popFactor
+
+  return Math.max(minZoom, Math.min(maxZoom, targetZoom))
+}
+
+// ============================================================================
+// CLUSTER DETECTION & ATTENTION SCORING
+// ============================================================================
+
+/**
+ * Cluster detected via grid binning.
+ */
+export interface AnimaCluster {
+  id: string
+  center: Vector2D
+  animae: AnimaId[]
+  attentionScore: number
+  reason: string
+  /** Recent events in this cluster */
+  recentEventCount: number
+  /** Average energy of cluster members */
+  avgEnergy: number
+  /** Has critical energy animae */
+  hasCritical: boolean
+  /** Has recent births/deaths */
+  hasLifeEvent: boolean
+}
+
+/**
+ * Detect clusters using grid binning.
+ * Simple but effective for real-time use.
+ */
+export function detectClusters(
+  world: World,
+  recentEvents: WorldEvent[],
+  gridSize: number = 15
+): AnimaCluster[] {
+  const clusters: AnimaCluster[] = []
+  const grid: Map<string, typeof world.animae> = new Map()
+
+  // Bin animae into grid cells
+  for (const anima of world.animae) {
+    const cellX = Math.floor(anima.position.x / gridSize)
+    const cellY = Math.floor(anima.position.y / gridSize)
+    const key = `${cellX},${cellY}`
+
+    if (!grid.has(key)) {
+      grid.set(key, [])
+    }
+    grid.get(key)!.push(anima)
+  }
+
+  // Create clusters from cells with 2+ animae
+  for (const [key, animae] of grid.entries()) {
+    if (animae.length < 2) continue
+
+    const [cellX, cellY] = key.split(',').map(Number)
+    const center = {
+      x: animae.reduce((sum, a) => sum + a.position.x, 0) / animae.length,
+      y: animae.reduce((sum, a) => sum + a.position.y, 0) / animae.length,
+    }
+
+    // Calculate attention metrics
+    const avgEnergy = animae.reduce((sum, a) => sum + a.energy, 0) / animae.length
+    const hasCritical = animae.some(a => a.energy < 20)
+    const clusterAnimaIds = animae.map(a => a.id)
+
+    // Count recent events in this cluster
+    // WorldEvent stores subjects in data.animaId or data.subjects
+    const getEventSubjects = (e: WorldEvent): string[] => {
+      const data = e.data as Record<string, unknown>
+      if (Array.isArray(data.subjects)) return data.subjects as string[]
+      if (typeof data.animaId === 'string') return [data.animaId]
+      if (typeof data.parentId === 'string') return [data.parentId]
+      return []
+    }
+
+    const recentEventCount = recentEvents.filter(e =>
+      getEventSubjects(e).some(id => clusterAnimaIds.includes(id))
+    ).length
+
+    // Check for life events (birth/transcendence)
+    const hasLifeEvent = recentEvents.some(e =>
+      (e.type === 'birth' || e.type === 'transcendence') &&
+      getEventSubjects(e).some(id => clusterAnimaIds.includes(id))
+    )
+
+    // Calculate attention score
+    let attentionScore = 0
+
+    // Density bonus (more animae = more interesting)
+    attentionScore += Math.min(40, animae.length * 8)
+
+    // Recent events bonus
+    attentionScore += Math.min(30, recentEventCount * 10)
+
+    // Critical energy = drama
+    if (hasCritical) attentionScore += 25
+
+    // Life events = very important
+    if (hasLifeEvent) attentionScore += 35
+
+    // Low average energy = tension
+    if (avgEnergy < 40) attentionScore += 15
+
+    // Interesting states
+    const interestingStates = ['creating', 'bonding', 'fighting', 'dying', 'teaching']
+    const hasInteresting = animae.some(a => interestingStates.includes(a.state))
+    if (hasInteresting) attentionScore += 20
+
+    // Build reason string
+    const reasons: string[] = []
+    if (hasLifeEvent) reasons.push('life event')
+    if (hasCritical) reasons.push('critical energy')
+    if (hasInteresting) reasons.push('activity')
+    if (animae.length >= 4) reasons.push('dense cluster')
+    const reason = reasons.length > 0 ? reasons.join(', ') : 'population cluster'
+
+    clusters.push({
+      id: `cluster_${cellX}_${cellY}`,
+      center,
+      animae: clusterAnimaIds,
+      attentionScore: Math.min(100, attentionScore),
+      reason,
+      recentEventCount,
+      avgEnergy,
+      hasCritical,
+      hasLifeEvent,
+    })
+  }
+
+  // Sort by attention score
+  clusters.sort((a, b) => b.attentionScore - a.attentionScore)
+
+  return clusters
+}
+
+/**
+ * Find the most interesting cluster to focus on.
+ */
+export function findBestClusterSubject(
+  world: World,
+  recentEvents: WorldEvent[],
+  minAttention: number = 40
+): CameraSubject | null {
+  const clusters = detectClusters(world, recentEvents)
+
+  if (clusters.length === 0) return null
+
+  const best = clusters[0]
+  if (best.attentionScore < minAttention) return null
+
+  // Determine shot type based on cluster size
+  const shotType: ShotType = best.animae.length > 5 ? 'wide' :
+                             best.animae.length > 3 ? 'medium' : 'close'
+
+  // Zoom based on cluster size (more animae = zoom out more)
+  const zoom = best.animae.length > 5 ? 0.8 :
+               best.animae.length > 3 ? 1.0 : 1.3
+
+  return {
+    id: best.id,
+    type: 'group',
+    position: best.center,
+    interestScore: best.attentionScore,
+    reason: `Cluster: ${best.reason}`,
+    involvedAnimae: best.animae,
+    suggestedDuration: 300 + best.attentionScore * 2, // 3-5 seconds
+    suggestedShot: shotType,
+    suggestedZoom: zoom,
+    suggestedHeight: 0.6,
+  }
+}
+
+/**
+ * Focus duration configuration.
+ */
+export interface TemporaryFocus {
+  active: boolean
+  subject: CameraSubject | null
+  startTick: number
+  duration: number // in ticks
+  returnToMassCenter: boolean
+}
+
+/**
+ * Create a temporary focus that auto-returns to mass center.
+ * Duration is 5-15 seconds based on importance.
+ */
+export function createTemporaryFocus(
+  subject: CameraSubject,
+  currentTick: number,
+  durationSeconds: number = 8
+): TemporaryFocus {
+  // Clamp duration to 5-15 seconds (assuming 60 ticks/second for frontend)
+  const minDuration = 5 * 60 // 5 seconds
+  const maxDuration = 15 * 60 // 15 seconds
+  const duration = Math.max(minDuration, Math.min(maxDuration, durationSeconds * 60))
+
+  return {
+    active: true,
+    subject,
+    startTick: currentTick,
+    duration,
+    returnToMassCenter: true,
+  }
+}
+
+/**
+ * Check if temporary focus should end.
+ */
+export function shouldEndTemporaryFocus(
+  focus: TemporaryFocus,
+  currentTick: number
+): boolean {
+  if (!focus.active) return true
+  return currentTick - focus.startTick >= focus.duration
+}
+
+/**
  * Crea soggetto per vista panoramica dell'universo.
  * Perfetto per transizioni e momenti di calma.
+ * Now with auto-zoom based on population spread!
  */
 export function findWorldOverviewSubject(
   world: World
 ): CameraSubject | null {
   if (world.animae.length < 3) return null
 
-  // Calcola il centro di massa di tutte le Animae
-  const center = {
-    x: world.animae.reduce((sum, a) => sum + a.position.x, 0) / world.animae.length,
-    y: world.animae.reduce((sum, a) => sum + a.position.y, 0) / world.animae.length,
-  }
+  // Calculate spread and auto-zoom
+  const { center, spread } = calculatePopulationSpread(world)
+  const autoZoom = calculateAutoZoom(spread, world.animae.length, 0.3, 0.6)
 
   // Variety of panoramic shots - more dramatic 3D angles
+  // REDUCED 3D angles for more stable/natural camera movement
   const overviewTypes: Array<{
     tilt: number
     orbit: number
-    zoom: number
     reason: string
   }> = [
-    { tilt: 45, orbit: 0, zoom: 0.25, reason: 'Bird\'s eye view' },
-    { tilt: 20, orbit: 60, zoom: 0.3, reason: 'Sweeping panorama' },
-    { tilt: 10, orbit: 120, zoom: 0.35, reason: 'Rotating overview' },
-    { tilt: 35, orbit: -45, zoom: 0.28, reason: 'Dramatic aerial' },
-    { tilt: 5, orbit: 180, zoom: 0.32, reason: 'Reverse angle' },
-    { tilt: 50, orbit: 30, zoom: 0.22, reason: 'Cosmic overview' },
-    { tilt: 15, orbit: -90, zoom: 0.38, reason: 'Wide landscape' },
-    { tilt: 40, orbit: 90, zoom: 0.26, reason: 'Side aerial' },
+    { tilt: 10, orbit: 0, reason: 'Bird\'s eye view' },
+    { tilt: 5, orbit: 15, reason: 'Sweeping panorama' },
+    { tilt: 8, orbit: -10, reason: 'Gentle overview' },
+    { tilt: 12, orbit: 20, reason: 'Soft aerial' },
+    { tilt: 3, orbit: -15, reason: 'Wide landscape' },
+    { tilt: 15, orbit: 10, reason: 'Elevated view' },
+    { tilt: 6, orbit: -20, reason: 'Side panorama' },
+    { tilt: 0, orbit: 0, reason: 'Flat overview' },
   ]
 
   const selected = overviewTypes[Math.floor(Math.random() * overviewTypes.length)]
+
+  // Add spread info to reason for debugging
+  const spreadInfo = spread > 0.6 ? ' (dispersed)' : spread < 0.3 ? ' (clustered)' : ''
 
   return {
     id: `world_overview_${Date.now()}`,
     type: 'world',
     position: center,
-    interestScore: 65 + Math.random() * 25, // Higher base score for panoramics
-    reason: selected.reason,
+    interestScore: 65 + Math.random() * 25,
+    reason: selected.reason + spreadInfo,
     involvedAnimae: world.animae.map(a => a.id),
-    suggestedDuration: 500 + Math.random() * 300, // 5-8 seconds for panoramics
+    suggestedDuration: 500 + Math.random() * 300,
     suggestedShot: 'world_overview',
-    suggestedZoom: selected.zoom,
+    suggestedZoom: autoZoom, // Now uses auto-zoom based on spread!
     suggestedHeight: 0.85,
     suggestedTilt: selected.tilt,
     suggestedOrbit: selected.orbit,
@@ -471,8 +758,8 @@ export function findNeuralWebSubject(
     suggestedShot: 'neural_focus',
     suggestedZoom: Math.max(0.6, 1.2 - connectedAnimae.length * 0.1),
     suggestedHeight: 0.6,
-    suggestedTilt: 20,
-    suggestedOrbit: 15,
+    suggestedTilt: 8,   // REDUCED from 20
+    suggestedOrbit: 5,  // REDUCED from 15
   }
 }
 
@@ -515,10 +802,11 @@ export function findDepthLayerSubject(
     y: animaeInLayer.reduce((sum, a) => sum + a.position.y, 0) / animaeInLayer.length,
   }
 
+  // REDUCED angles for more natural camera
   const layerConfig = {
-    sky: { tilt: 45, orbit: 10, reason: 'Creatures of the sky' },
+    sky: { tilt: 12, orbit: 5, reason: 'Creatures of the sky' },
     surface: { tilt: 0, orbit: 0, reason: 'Life on the surface' },
-    depths: { tilt: -30, orbit: -15, reason: 'Creatures of the deep' },
+    depths: { tilt: -8, orbit: -5, reason: 'Creatures of the deep' },
   }
 
   const config = layerConfig[bestLayer[0] as keyof typeof layerConfig]
@@ -770,6 +1058,17 @@ export class SmartCameraAI {
     if (Math.random() < neuralProbability) {
       const neuralWeb = findNeuralWebSubject(world, recentEvents)
       if (neuralWeb) subjects.push(neuralWeb)
+    }
+
+    // Cluster Focus - attention-based cluster detection
+    // High priority for clusters with activity, life events, or drama
+    const clusterSubject = findBestClusterSubject(world, recentEvents, 50)
+    if (clusterSubject && clusterSubject.interestScore >= 60) {
+      // Boost score for very active clusters
+      if (clusterSubject.interestScore >= 80) {
+        clusterSubject.interestScore = Math.min(100, clusterSubject.interestScore + 15)
+      }
+      subjects.push(clusterSubject)
     }
 
     // Depth Layer (esplorazione 3D) - viaggio nelle profondità

@@ -62,14 +62,14 @@ const MIN_MOD = 0.05   // quasi statico
 const MAX_MOD = 0.5    // vibrato lento
 
 // Threshold per decidere se vocalizzare
-// Solo se la somma dei segnali è abbastanza alta
-const VOCALIZE_THRESHOLD = 0.8
+// LOWERED: was 0.8, now 0.4 to make vocalization more frequent
+const VOCALIZE_THRESHOLD = 0.4
 
-// Maximum concurrent voices (per non sovraccaricare)
-const MAX_CONCURRENT_VOICES = 3
+// Maximum concurrent voices - INCREASED for richer soundscape
+const MAX_CONCURRENT_VOICES = 5
 
-// Cooldown tra vocalizzazioni della stessa Anima (ms)
-const VOCALIZE_COOLDOWN = 3000
+// Cooldown tra vocalizzazioni della stessa Anima (ms) - REDUCED for more activity
+const VOCALIZE_COOLDOWN = 2000
 
 // ============================================================================
 // SIGNAL TO AUDIO MAPPING

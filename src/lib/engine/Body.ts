@@ -465,7 +465,8 @@ export function updatePhysics(
   physics: PhysicsState,
   body: Body,
   biome: BiomeType,
-  forces: Vector3D[] = []
+  forces: Vector3D[] = [],
+  currentZ: number = 0  // FIX: Added current Z position for altitude seeking
 ): PhysicsState {
   if (physics.anchored) {
     // Ancorato - non si muove
@@ -493,7 +494,8 @@ export function updatePhysics(
   totalForce.z += (Math.random() - 0.5) * driftStrength * 0.3  // Vertical drift
 
   // Altitude seeking behavior - move toward target altitude
-  const altitudeDiff = targetAltitude - physics.velocity.z
+  // FIX: Was using velocity.z instead of actual position - now uses currentZ parameter
+  const altitudeDiff = targetAltitude - currentZ
   if (Math.abs(altitudeDiff) > 0.1) {
     const canAscend = flightCapability > 0
     const canDescend = true  // Gravity helps

@@ -90,7 +90,7 @@ export function useGeminiNarrator(
     console.log('[GeminiNarrator] Initializing with API key:', GEMINI_API_KEY.slice(0, 10) + '...')
     geminiRef.current = new GeminiLLMBridge({
       apiKey: GEMINI_API_KEY,
-      model: 'gemini-1.5-flash',
+      model: 'gemini-2.0-flash-exp',  // FIX: Updated from deprecated gemini-1.5-flash
     })
     console.log('[GeminiNarrator] Bridge created, ready:', geminiRef.current.isReady())
 

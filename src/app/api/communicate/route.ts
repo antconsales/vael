@@ -1,8 +1,10 @@
 /**
- * VAEL - User Communication API
+ * @deprecated Use /api/action with { action: 'communicate', ... } instead
  *
- * POST /api/communicate - Invia un messaggio a un'Anima
- * GET /api/communicate - Ottiene i glifi disponibili e lo storico
+ * VAEL - User Communication API (DEPRECATED)
+ *
+ * This endpoint is deprecated and will be removed in a future version.
+ * Please migrate to the unified /api/action endpoint.
  */
 
 import { NextResponse } from 'next/server'
@@ -12,12 +14,13 @@ import {
   getAvailableGlyphs,
   getConversationHistory,
   getAllConversations,
-  type AnimaResponse,
 } from '@/lib/engine/UserCommunication'
 import type { GlyphMeaning } from '@/lib/types'
 
+const DEPRECATION_WARNING = 'DEPRECATED: /api/communicate will be removed. Use /api/action with { action: "communicate", ... } instead.'
+
 // ============================================================================
-// GET - Ottieni glifi disponibili e storico conversazioni
+// GET - Get available glyphs and conversation history
 // ============================================================================
 
 export async function GET(request: Request) {
@@ -25,7 +28,6 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url)
     const animaId = searchParams.get('animaId')
 
-    // Se richiesto storico di un'Anima specifica
     if (animaId) {
       const history = getConversationHistory(animaId)
       return NextResponse.json({
@@ -35,28 +37,29 @@ export async function GET(request: Request) {
           history,
           availableGlyphs: getAvailableGlyphs(),
         },
+        deprecated: DEPRECATION_WARNING,
       })
     }
 
-    // Altrimenti ritorna tutti i glifi e tutte le conversazioni
     return NextResponse.json({
       success: true,
       data: {
         availableGlyphs: getAvailableGlyphs(),
         conversations: getAllConversations(),
       },
+      deprecated: DEPRECATION_WARNING,
     })
   } catch (error) {
     console.error('[API/communicate] GET error:', error)
     return NextResponse.json(
-      { success: false, error: 'Failed to get communication data' },
+      { success: false, error: 'Failed to get communication data', deprecated: DEPRECATION_WARNING },
       { status: 500 }
     )
   }
 }
 
 // ============================================================================
-// POST - Invia messaggio a un'Anima
+// POST - Send message to an Anima
 // ============================================================================
 
 interface CommunicateRequest {
@@ -65,30 +68,30 @@ interface CommunicateRequest {
 }
 
 export async function POST(request: Request) {
+  console.warn(`[DEPRECATED] ${DEPRECATION_WARNING}`)
+
   try {
     const body: CommunicateRequest = await request.json()
     const { animaId, glyphs } = body
 
-    // Validazione
     if (!animaId) {
       return NextResponse.json(
-        { success: false, error: 'animaId is required' },
+        { success: false, error: 'animaId is required', deprecated: DEPRECATION_WARNING },
         { status: 400 }
       )
     }
 
     if (!glyphs || glyphs.length === 0) {
       return NextResponse.json(
-        { success: false, error: 'At least one glyph is required' },
+        { success: false, error: 'At least one glyph is required', deprecated: DEPRECATION_WARNING },
         { status: 400 }
       )
     }
 
-    // Trova l'Anima
     const sim = getSimulation()
     if (!sim) {
       return NextResponse.json(
-        { success: false, error: 'Simulation not running' },
+        { success: false, error: 'Simulation not running', deprecated: DEPRECATION_WARNING },
         { status: 503 }
       )
     }
@@ -96,24 +99,21 @@ export async function POST(request: Request) {
     const anima = sim.world.animae.find(a => a.id === animaId)
     if (!anima) {
       return NextResponse.json(
-        { success: false, error: 'Anima not found' },
+        { success: false, error: 'Anima not found', deprecated: DEPRECATION_WARNING },
         { status: 404 }
       )
     }
 
-    // Controlla che l'Anima non sia trascesa
     if (anima.transcendedAtTick !== null) {
       return NextResponse.json(
-        { success: false, error: 'Cannot communicate with transcended Anima' },
+        { success: false, error: 'Cannot communicate with transcended Anima', deprecated: DEPRECATION_WARNING },
         { status: 400 }
       )
     }
 
-    // Processa il messaggio
     const tick = sim.world.time.tick
     const { response, updatedAnima } = processUserMessage(anima, glyphs, tick)
 
-    // Aggiorna l'Anima nella simulazione
     updateAnima(updatedAnima)
 
     return NextResponse.json({
@@ -128,11 +128,12 @@ export async function POST(request: Request) {
         },
         conversation: getConversationHistory(animaId),
       },
+      deprecated: DEPRECATION_WARNING,
     })
   } catch (error) {
     console.error('[API/communicate] POST error:', error)
     return NextResponse.json(
-      { success: false, error: 'Failed to process message' },
+      { success: false, error: 'Failed to process message', deprecated: DEPRECATION_WARNING },
       { status: 500 }
     )
   }

@@ -75,11 +75,16 @@ export default function StreamPage() {
 
   // All layers visible
   const layerVisibility: LayerVisibility = {
+    // Core layers
     animae: true,
     resourcesOrganic: true,
     resourcesInorganic: true,
     resourcesAlien: true,
     weather: true,
+    // Advanced layers (PR #6) - narrative on for stream
+    cognition: false,
+    culture: false,
+    narrative: true,
   }
 
   // Update WorldAudio with world state
@@ -107,7 +112,7 @@ export default function StreamPage() {
         position: a.position,
         hue: a.hue,
         generation: a.generation,
-        // Neural signals for evolved voices (emergent from NEAT network)
+        // Neural signals for evolved voices (from NEAT network)
         signals: a.signals,
       })),
     }

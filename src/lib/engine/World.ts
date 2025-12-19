@@ -595,7 +595,8 @@ export async function tick(world: WorldType): Promise<{ world: WorldType; events
       updatedAnima.physics,
       updatedAnima.body,
       updatedAnima.currentBiome,
-      [weatherForce, resourceForce]
+      [weatherForce, resourceForce],
+      updatedAnima.position.z  // FIX: Pass current Z for altitude seeking
     )
 
     // Apply velocity to position - INFINITE UNIVERSE

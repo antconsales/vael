@@ -152,7 +152,7 @@ export function useNarratorVoice(config: Partial<NarratorVoiceConfig> = {}) {
             v.name.toLowerCase().includes('enhanced') ||
             !v.localService
           )
-        ) || voices.find(v => v.lang.startsWith('en'))
+        ) || voices.find(v => v.lang.startsWith('en')) || null
       }
 
       if (bestVoice) {

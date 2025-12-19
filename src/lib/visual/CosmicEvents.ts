@@ -617,12 +617,20 @@ function getAuroraInstructions(
   const data = event.data as AuroraData
   const instructions: RenderInstruction[] = []
 
+  // FIX: Add horizontal margins for softer edges (not full width)
+  const marginX = width * 0.15  // 15% margin on each side
+  const auroraWidth = width - marginX * 2
+
   for (const wave of data.waves) {
     const points: Vector2D[] = []
-    for (let x = 0; x <= width; x += 5) {
+    // Start and end with lower points for fade effect
+    for (let i = 0; i <= auroraWidth; i += 5) {
+      const x = marginX + i
+      // Fade edges: reduce amplitude near edges
+      const edgeFade = Math.min(1, Math.min(i, auroraWidth - i) / (auroraWidth * 0.2))
       const y = height * data.height +
         Math.sin(x * wave.frequency * 0.02 + wave.phase + time * wave.speed) *
-        height * wave.amplitude * event.intensity
+        height * wave.amplitude * event.intensity * edgeFade
       points.push({ x, y })
     }
 
@@ -630,10 +638,11 @@ function getAuroraInstructions(
       type: 'path',
       data: {
         points,
-        color: wave.color.replace('0.4', String(0.4 * event.intensity)),
+        color: wave.color.replace('0.4', String(0.3 * event.intensity * 0.7)),  // Reduced opacity
         fill: true,
         closePath: true,
         bottomY: 0,
+        useGradient: true,  // Signal to use vertical gradient
       },
     })
   }

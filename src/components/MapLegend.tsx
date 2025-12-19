@@ -21,11 +21,16 @@ import { WeatherSnapshot } from '@/hooks/useVael'
 // ============================================================================
 
 export interface LayerVisibility {
+  // Core layers
   animae: boolean
   resourcesOrganic: boolean
   resourcesInorganic: boolean
   resourcesAlien: boolean
   weather: boolean
+  // Advanced layers (PR #6)
+  cognition: boolean     // Neural connections, interaction ranges
+  culture: boolean       // Glyphs, rituals, traditions
+  narrative: boolean     // Event highlights, story markers
 }
 
 interface MapLegendProps {
@@ -204,6 +209,45 @@ export default function MapLegend({
             </div>
           )}
 
+          {/* Divider */}
+          <div className="my-3 border-t border-white/10" />
+
+          {/* Advanced Layers Section (PR #6) */}
+          <div className="mb-2 text-xs font-medium text-white/50">AVANZATO</div>
+
+          {/* Cognition Layer */}
+          <LegendItem
+            icon={<CognitionIcon />}
+            label="Cognizione"
+            description="Connessioni neurali, range interazione"
+            color="text-amber-400"
+            colorDot="bg-amber-500"
+            isActive={layerVisibility.cognition}
+            onToggle={() => onLayerToggle('cognition')}
+          />
+
+          {/* Culture Layer */}
+          <LegendItem
+            icon={<CultureIcon />}
+            label="Cultura"
+            description="Glifi, rituali, tradizioni"
+            color="text-rose-400"
+            colorDot="bg-rose-500"
+            isActive={layerVisibility.culture}
+            onToggle={() => onLayerToggle('culture')}
+          />
+
+          {/* Narrative Layer */}
+          <LegendItem
+            icon={<NarrativeIcon />}
+            label="Narrativa"
+            description="Eventi significativi, marcatori storia"
+            color="text-emerald-400"
+            colorDot="bg-emerald-500"
+            isActive={layerVisibility.narrative}
+            onToggle={() => onLayerToggle('narrative')}
+          />
+
           {/* Toggle All */}
           <div className="mt-4 flex gap-2">
             <button
@@ -215,6 +259,9 @@ export default function MapLegend({
                   'resourcesInorganic',
                   'resourcesAlien',
                   'weather',
+                  'cognition',
+                  'culture',
+                  'narrative',
                 ]
                 keys.forEach(k => {
                   if (allVisible ? layerVisibility[k] : !layerVisibility[k]) {
@@ -346,6 +393,50 @@ function WeatherIcon() {
         strokeWidth={1.5}
         d="M3 15h4l3-9 4 12 3-6h4"
         className="text-cyan-400"
+      />
+    </svg>
+  )
+}
+
+function CognitionIcon() {
+  return (
+    <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+      {/* Brain/neural network icon */}
+      <circle cx="12" cy="8" r="2" strokeWidth={1.5} className="text-amber-400" />
+      <circle cx="6" cy="14" r="2" strokeWidth={1.5} className="text-amber-400" />
+      <circle cx="18" cy="14" r="2" strokeWidth={1.5} className="text-amber-400" />
+      <circle cx="12" cy="18" r="2" strokeWidth={1.5} className="text-amber-400" />
+      <path strokeLinecap="round" strokeWidth={1} d="M12 10v6M8 13l3-4M16 13l-3-4M9 16l3 1M15 16l-3 1" className="text-amber-300/60" />
+    </svg>
+  )
+}
+
+function CultureIcon() {
+  return (
+    <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+      {/* Glyph/ritual symbol */}
+      <path
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={1.5}
+        d="M12 3v4M12 17v4M3 12h4M17 12h4M7 7l2 2M15 15l2 2M7 17l2-2M15 9l2-2"
+        className="text-rose-400"
+      />
+      <circle cx="12" cy="12" r="3" strokeWidth={1.5} className="text-rose-400" />
+    </svg>
+  )
+}
+
+function NarrativeIcon() {
+  return (
+    <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+      {/* Story/event marker icon */}
+      <path
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={1.5}
+        d="M12 2l3 7h7l-5.5 4.5 2 7L12 16l-6.5 4.5 2-7L2 9h7l3-7z"
+        className="text-emerald-400"
       />
     </svg>
   )
