@@ -49,10 +49,10 @@ export const FEATURES = {
 
   /**
    * Dreams Impact Behavior - Dreaming affects decision making
-   * Status: DREAMS PROCESSED but NOT IMPACTING behavior (TODO)
-   * When enabled: Dreams should modify weights/Q-values
+   * Status: ACTIVE - Dreams now influence behavior via cognitiveModifiers
+   * When enabled: Dream insights modify explore/social/caution/creativity bonuses
    */
-  DREAMS_IMPACT_BEHAVIOR: false,
+  DREAMS_IMPACT_BEHAVIOR: true,
 } as const
 
 // ============================================================================

@@ -27,6 +27,7 @@ if (FEATURES.TOOL_SYSTEM) {
 | Culture System | CultureSystem.ts | Rituals, traditions, collective memories |
 | NEAT Evolution | NEATEvolution.ts | Topology-evolving neural networks |
 | Q-Learning | QLearning.ts | Reinforcement learning with hereditary Q-tables |
+| Dreams Impact | DreamConsolidation.ts | Dreams now influence behavior via cognitiveModifiers |
 
 ### IMPLEMENTED BUT NOT INTEGRATED
 
@@ -34,7 +35,6 @@ if (FEATURES.TOOL_SYSTEM) {
 |---------|------|-------|-------|
 | Tool System | `TOOL_SYSTEM: false` | ToolSystem.ts | ~800 lines, never called |
 | Infinite World | `INFINITE_WORLD: false` | InfiniteWorld.ts | Chunk system, not integrated |
-| Dreams Impact | `DREAMS_IMPACT_BEHAVIOR: false` | DreamConsolidation.ts | Dreams processed but don't affect behavior |
 
 ### PARTIAL / INCOMPLETE
 
