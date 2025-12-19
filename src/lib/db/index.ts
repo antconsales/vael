@@ -486,3 +486,272 @@ export function getAggregatedStats(
 
   return result
 }
+
+// ============================================================================
+// HISTORY ENGINE (PR #8)
+// ============================================================================
+
+/**
+ * History query options
+ */
+export interface HistoryQuery {
+  worldId: string
+  types?: string[]          // Filter by event types
+  animaId?: string          // Filter by Anima (in event data)
+  tickStart?: number        // Start tick
+  tickEnd?: number          // End tick
+  limit?: number            // Max results
+  offset?: number           // Pagination offset
+  search?: string           // Search in event data
+}
+
+/**
+ * History entry with parsed data
+ */
+export interface HistoryEntry {
+  id: string
+  worldId: string
+  tick: number
+  type: string
+  data: Record<string, unknown>
+  timestamp: number
+  // Derived fields for display
+  summary: string
+  importance: 'low' | 'medium' | 'high' | 'critical'
+}
+
+/**
+ * Query history with flexible filters
+ */
+export function queryHistory(query: HistoryQuery): HistoryEntry[] {
+  const database = getDatabase()
+
+  // Build dynamic WHERE clause
+  const conditions: string[] = ['world_id = ?']
+  const params: (string | number)[] = [query.worldId]
+
+  if (query.types && query.types.length > 0) {
+    conditions.push(`event_type IN (${query.types.map(() => '?').join(',')})`)
+    params.push(...query.types)
+  }
+
+  if (query.tickStart !== undefined) {
+    conditions.push('tick >= ?')
+    params.push(query.tickStart)
+  }
+
+  if (query.tickEnd !== undefined) {
+    conditions.push('tick <= ?')
+    params.push(query.tickEnd)
+  }
+
+  if (query.animaId) {
+    conditions.push("event_data LIKE ?")
+    params.push(`%${query.animaId}%`)
+  }
+
+  if (query.search) {
+    conditions.push("event_data LIKE ?")
+    params.push(`%${query.search}%`)
+  }
+
+  const limit = query.limit || 100
+  const offset = query.offset || 0
+
+  const sql = `
+    SELECT id, world_id, tick, event_type, event_data, timestamp
+    FROM event_log
+    WHERE ${conditions.join(' AND ')}
+    ORDER BY tick DESC
+    LIMIT ? OFFSET ?
+  `
+
+  params.push(limit, offset)
+
+  const rows = database.prepare(sql).all(...params) as {
+    id: string
+    world_id: string
+    tick: number
+    event_type: string
+    event_data: string
+    timestamp: number
+  }[]
+
+  return rows.map(row => parseHistoryEntry(row))
+}
+
+/**
+ * Get events for a specific Anima (births, bonds, transcendence, etc)
+ */
+export function getAnimaHistory(worldId: string, animaId: string): HistoryEntry[] {
+  return queryHistory({
+    worldId,
+    animaId,
+    limit: 50
+  })
+}
+
+/**
+ * Get timeline for a tick range with summary statistics
+ */
+export function getTimeline(
+  worldId: string,
+  tickStart: number,
+  tickEnd: number,
+  bucketSize: number = 100
+): {
+  buckets: { tick: number; counts: Record<string, number> }[]
+  highlights: HistoryEntry[]
+} {
+  const database = getDatabase()
+
+  // Get counts per bucket
+  const buckets: { tick: number; counts: Record<string, number> }[] = []
+
+  for (let t = tickStart; t <= tickEnd; t += bucketSize) {
+    const counts = database.prepare(`
+      SELECT event_type, COUNT(*) as count
+      FROM event_log
+      WHERE world_id = ? AND tick >= ? AND tick < ?
+      GROUP BY event_type
+    `).all(worldId, t, t + bucketSize) as { event_type: string; count: number }[]
+
+    const countsMap: Record<string, number> = {}
+    for (const row of counts) {
+      countsMap[row.event_type] = row.count
+    }
+
+    buckets.push({ tick: t, counts: countsMap })
+  }
+
+  // Get highlights (high-importance events)
+  const highlights = queryHistory({
+    worldId,
+    tickStart,
+    tickEnd,
+    types: ['birth', 'transcendence', 'bond_formed', 'era_change'],
+    limit: 20
+  })
+
+  return { buckets, highlights }
+}
+
+/**
+ * Get total event count for a world
+ */
+export function getHistoryStats(worldId: string): {
+  totalEvents: number
+  byType: Record<string, number>
+  tickRange: { min: number; max: number }
+} {
+  const database = getDatabase()
+
+  const total = database.prepare(
+    'SELECT COUNT(*) as count FROM event_log WHERE world_id = ?'
+  ).get(worldId) as { count: number }
+
+  const byType = countEventsByType(worldId)
+
+  const range = database.prepare(
+    'SELECT MIN(tick) as min_tick, MAX(tick) as max_tick FROM event_log WHERE world_id = ?'
+  ).get(worldId) as { min_tick: number | null; max_tick: number | null }
+
+  return {
+    totalEvents: total.count,
+    byType,
+    tickRange: {
+      min: range.min_tick ?? 0,
+      max: range.max_tick ?? 0
+    }
+  }
+}
+
+/**
+ * Parse a raw event row into a HistoryEntry with summary and importance
+ */
+function parseHistoryEntry(row: {
+  id: string
+  world_id: string
+  tick: number
+  event_type: string
+  event_data: string
+  timestamp: number
+}): HistoryEntry {
+  let data: Record<string, unknown> = {}
+  try {
+    data = JSON.parse(row.event_data)
+  } catch {
+    data = { raw: row.event_data }
+  }
+
+  const { summary, importance } = generateEventSummary(row.event_type, data)
+
+  return {
+    id: row.id,
+    worldId: row.world_id,
+    tick: row.tick,
+    type: row.event_type,
+    data,
+    timestamp: row.timestamp,
+    summary,
+    importance
+  }
+}
+
+/**
+ * Generate a human-readable summary and importance level
+ */
+function generateEventSummary(
+  type: string,
+  data: Record<string, unknown>
+): { summary: string; importance: 'low' | 'medium' | 'high' | 'critical' } {
+  switch (type) {
+    case 'birth':
+      return {
+        summary: `${data.name || 'An Anima'} was born${data.parentNames ? ` to ${data.parentNames}` : ''}`,
+        importance: 'medium'
+      }
+
+    case 'transcendence':
+      return {
+        summary: `${data.name || 'An Anima'} transcended after ${data.age || 'unknown'} ticks`,
+        importance: 'high'
+      }
+
+    case 'bond_formed':
+      return {
+        summary: `Bond formed between ${data.name1 || '?'} and ${data.name2 || '?'}`,
+        importance: 'medium'
+      }
+
+    case 'era_change':
+      return {
+        summary: `New era began: ${data.newEra || 'unknown'}`,
+        importance: 'critical'
+      }
+
+    case 'user_gift':
+      return {
+        summary: `User gave energy to ${data.animaName || 'an Anima'}`,
+        importance: 'low'
+      }
+
+    case 'user_stimulus':
+      return {
+        summary: `User sent stimulus: ${data.stimulus || 'unknown'}`,
+        importance: 'low'
+      }
+
+    case 'user_spawn':
+      return {
+        summary: `User spawned ${data.name || 'a new Anima'}`,
+        importance: 'medium'
+      }
+
+    default:
+      return {
+        summary: `Event: ${type}`,
+        importance: 'low'
+      }
+  }
+}
