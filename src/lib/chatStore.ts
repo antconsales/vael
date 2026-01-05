@@ -77,14 +77,25 @@ class ChatStore {
   private boosts: BoostEvent[] = []
   private totalBoostEnergy: number = 0
   private lastBoostUpdate: number = Date.now()
+  private decayIntervalId: NodeJS.Timeout | null = null
 
   // Max items to keep
   private readonly MAX_MESSAGES = 100
   private readonly MAX_BOOSTS = 50
 
   constructor() {
-    // Decay loop
-    setInterval(() => this.decayBoost(), 60000) // Ogni minuto
+    // Evita interval duplicati in caso di hot reload
+    if (!this.decayIntervalId) {
+      this.decayIntervalId = setInterval(() => this.decayBoost(), 60000) // Ogni minuto
+    }
+  }
+
+  // Cleanup method per testing/shutdown
+  destroy() {
+    if (this.decayIntervalId) {
+      clearInterval(this.decayIntervalId)
+      this.decayIntervalId = null
+    }
   }
 
   // -------------------------------------------------------------------------

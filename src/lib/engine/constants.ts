@@ -14,17 +14,17 @@
 export const FEATURES = {
   /**
    * Tool System - Crafting, artifacts, and monuments
-   * Status: IMPLEMENTED but NOT INTEGRATED into game loop
+   * Status: INTEGRATED - Animae can create and use tools
    * When enabled: Animae can create and use tools
    */
-  TOOL_SYSTEM: false,
+  TOOL_SYSTEM: true,
 
   /**
    * Infinite World - Procedural chunk-based world expansion
-   * Status: IMPLEMENTED but NOT INTEGRATED
+   * Status: INTEGRATED - World expands dynamically as Animae explore
    * When enabled: World expands as Animae explore edges
    */
-  INFINITE_WORLD: false,
+  INFINITE_WORLD: true,
 
   /**
    * HLS Streaming - Server-side rendering and Twitch/YouTube streaming
@@ -171,11 +171,11 @@ export const WORLD = {
 
   // --- RISORSE LIMITATE ---
 
-  /** Energia totale disponibile nel mondo */
-  TOTAL_WORLD_ENERGY: 5000,
+  /** Energia totale disponibile nel mondo (increased for natural balance) */
+  TOTAL_WORLD_ENERGY: 12000,
 
-  /** Energia che rigenera per tick */
-  ENERGY_REGEN_PER_TICK: 10,
+  /** Energia che rigenera per tick (increased to support larger populations) */
+  ENERGY_REGEN_PER_TICK: 30,
 
   /** Energia minima per Anima (sotto questo = fame) */
   STARVATION_THRESHOLD: 20,
@@ -195,14 +195,14 @@ export const ANIMA = {
   /** Energia minima per sopravvivere */
   MIN_ENERGY: 0,
 
-  /** Energia consumata per tick base */
-  BASE_ENERGY_DRAIN: 0.5,
+  /** Energia consumata per tick base (reduced for better survival) */
+  BASE_ENERGY_DRAIN: 0.25,
 
   /** Energia consumata per movimento */
   MOVE_ENERGY_COST: 0.3,
 
-  /** Energia recuperata durante riposo */
-  REST_ENERGY_GAIN: 1.5,
+  /** Energia recuperata durante riposo (increased for better recovery) */
+  REST_ENERGY_GAIN: 2.5,
 
   /** Dimensione iniziale */
   INITIAL_SIZE: 1.0,
@@ -714,7 +714,7 @@ export const MATERIAL_PROPERTIES = {
   organic: {
     name: 'Materia Organica',
     energyValue: 15,           // Energia che dà quando mangiato
-    regenerationRate: 0.1,     // Rigenera lentamente
+    regenerationRate: 0.3,     // Rigenera più velocemente (was 0.1)
     maxQuantity: 50,
     decompositionTime: 500,    // Ticks per decomporsi
     hue: 90,                   // Verde
@@ -739,8 +739,8 @@ export const MATERIAL_PROPERTIES = {
   },
   liquid: {
     name: 'Fluido Vitale',
-    energyValue: 5,            // Poca energia, ma essenziale
-    regenerationRate: 0.2,     // Rigenera rapidamente
+    energyValue: 8,            // Energia media (was 5)
+    regenerationRate: 0.4,     // Rigenera più rapidamente (was 0.2)
     maxQuantity: 30,
     decompositionTime: -1,     // Non decompone
     hue: 200,                  // Blu

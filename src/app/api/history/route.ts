@@ -1,12 +1,14 @@
 /**
- * VAEL - History API (PR #8)
+ * @deprecated Use GET /api/data?resource=history instead
  *
- * Endpoint to query historical events from the simulation.
- * Provides access to births, transcendences, bonds, and other key moments.
+ * VAEL - History API (PR #8) - DEPRECATED
  *
- * GET /api/history - Query history with filters
- * GET /api/history?action=stats - Get history statistics
- * GET /api/history?action=timeline - Get timeline with buckets
+ * This endpoint is deprecated. Please migrate to the unified /api/data endpoint:
+ * - GET /api/data?resource=history - Query history with filters
+ * - GET /api/data?resource=history&action=stats - Get history statistics
+ * - GET /api/data?resource=history&action=timeline - Get timeline with buckets
+ *
+ * This endpoint will be removed in a future version.
  */
 
 import { NextRequest, NextResponse } from 'next/server'

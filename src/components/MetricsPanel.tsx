@@ -91,9 +91,9 @@ export default function MetricsPanel({ onClose }: MetricsPanelProps) {
   const [error, setError] = useState<string | null>(null)
   const [activeCategory, setActiveCategory] = useState<'population' | 'diversity' | 'social' | 'energy'>('population')
 
-  const fetchMetrics = useCallback(async () => {
+  const fetchMetrics = useCallback(async (signal?: AbortSignal) => {
     try {
-      const response = await fetch('/api/kronos?view=metrics')
+      const response = await fetch('/api/kronos?view=metrics', { signal })
       const data = await response.json()
 
       if (data.success) {
@@ -103,6 +103,8 @@ export default function MetricsPanel({ onClose }: MetricsPanelProps) {
         setError(data.error || 'Failed to load metrics')
       }
     } catch (err) {
+      // Ignora abort errors
+      if (err instanceof Error && err.name === 'AbortError') return
       setError('Connection error')
     } finally {
       setLoading(false)
@@ -110,9 +112,15 @@ export default function MetricsPanel({ onClose }: MetricsPanelProps) {
   }, [])
 
   useEffect(() => {
-    fetchMetrics()
-    const interval = setInterval(fetchMetrics, 5000) // Aggiorna ogni 5 secondi
-    return () => clearInterval(interval)
+    const controller = new AbortController()
+
+    fetchMetrics(controller.signal)
+    const interval = setInterval(() => fetchMetrics(controller.signal), 5000)
+
+    return () => {
+      controller.abort() // Cancella fetch in corso
+      clearInterval(interval)
+    }
   }, [fetchMetrics])
 
   return (
@@ -157,7 +165,7 @@ export default function MetricsPanel({ onClose }: MetricsPanelProps) {
         ) : error ? (
           <div className="text-center text-red-400">
             {error}
-            <button onClick={fetchMetrics} className="block mt-2 text-sm text-white/50 hover:text-white">
+            <button onClick={() => fetchMetrics()} className="block mt-2 text-sm text-white/50 hover:text-white">
               Riprova
             </button>
           </div>
@@ -185,7 +193,7 @@ export default function MetricsPanel({ onClose }: MetricsPanelProps) {
 
       {/* Footer - Last update */}
       <div className="border-t border-white/10 p-3 text-xs text-white/30 text-center">
-        {metrics && `Tick ${metrics.tick.toLocaleString()} • Aggiornato ${new Date(metrics.calculatedAt).toLocaleTimeString()}`}
+        {metrics && metrics.tick != null && `Tick ${metrics.tick.toLocaleString()} • Aggiornato ${new Date(metrics.calculatedAt).toLocaleTimeString()}`}
       </div>
     </div>
   )

@@ -1,12 +1,14 @@
 /**
- * VAEL - Metrics API (PR #9)
+ * @deprecated Use GET /api/data?resource=metrics instead
  *
- * Research-focused API for accessing world metrics and exporting data.
+ * VAEL - Metrics API (PR #9) - DEPRECATED
  *
- * GET /api/metrics - Get current world metrics
- * GET /api/metrics?action=history - Get metrics history
- * GET /api/metrics?action=export&format=json - Export metrics as JSON
- * GET /api/metrics?action=export&format=csv - Export metrics as CSV
+ * This endpoint is deprecated. Please migrate to the unified /api/data endpoint:
+ * - GET /api/data?resource=metrics - Get current world metrics
+ * - GET /api/data?resource=metrics&action=history - Get metrics history
+ * - GET /api/data?resource=metrics&action=export&format=csv - Export metrics as CSV
+ *
+ * This endpoint will be removed in a future version.
  */
 
 import { NextRequest, NextResponse } from 'next/server'

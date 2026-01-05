@@ -9,6 +9,11 @@
  * - SubscriberAnimae: Sub → creature con nome utente
  * - TwitchIntegration: Connessione EventSub Twitch
  * - LLMNarrator: Narratore AI che commenta eventi
+ *
+ * NOTE: I moduli server-only (VideoEncoder, ServerRenderer, StreamManager,
+ * AudioMixer, MemoryManager, GracefulShutdown, TwitchEventSub, ChatCommands)
+ * devono essere importati direttamente dai loro file nelle API routes.
+ * Non sono esportati qui per evitare errori di bundling client-side.
  */
 
 // ============================================================================

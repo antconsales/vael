@@ -100,7 +100,14 @@ export function useAudio() {
 
   // Ambient background (drone sottile)
   const startAmbient = useCallback(() => {
-    if (ambientIntervalRef.current || !state.ambienceEnabled) return
+    if (!state.ambienceEnabled) return
+
+    // IMPORTANTE: Pulisce qualsiasi interval esistente prima di crearne uno nuovo
+    // Previene race condition e interval multipli
+    if (ambientIntervalRef.current) {
+      clearInterval(ambientIntervalRef.current)
+      ambientIntervalRef.current = null
+    }
 
     const playAmbientNote = () => {
       if (!state.enabled || !audioContextRef.current) return
@@ -127,12 +134,12 @@ export function useAudio() {
       oscillator.stop(now + 2)
     }
 
-    // Play ambient note every 5-10 seconds
+    // Play ambient note every 5-10 seconds (intervallo fisso per evitare drift)
     ambientIntervalRef.current = setInterval(() => {
       if (Math.random() > 0.5) {
         playAmbientNote()
       }
-    }, 5000 + Math.random() * 5000)
+    }, 7000) // Intervallo fisso invece di random per evitare problemi
   }, [state.enabled, state.ambienceEnabled, state.volume])
 
   // Toggle audio on/off

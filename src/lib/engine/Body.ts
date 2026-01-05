@@ -161,7 +161,7 @@ function createAppendage(
   if (type === 'spike') count = randomInt(3, 12)
   if (type === 'whisker') count = randomInt(4, 12)
 
-  // Mutazioni visuali
+  // Mutazioni visuali - expanded for more dramatic evolution
   const mutations: string[] = []
   if (randomChance(0.1)) mutations.push('enlarged')
   if (randomChance(0.1)) mutations.push('glowing')
@@ -169,6 +169,11 @@ function createAppendage(
   if (randomChance(0.05)) mutations.push('segmented')
   if (randomChance(0.02) && generation > 3) mutations.push('crystalline')
   if (randomChance(0.01) && generation > 5) mutations.push('ethereal')
+  // NEW MUTATIONS for more visible evolution
+  if (randomChance(0.03) && generation > 2) mutations.push('prismatic')      // Rainbow shimmer
+  if (randomChance(0.02) && generation > 4) mutations.push('bioluminescent') // Pulsing glow
+  if (randomChance(0.01) && generation > 6) mutations.push('metamorphic')    // Shape-shifting
+  if (randomChance(0.005) && generation > 10) mutations.push('transcendent') // Otherworldly aura
 
   return {
     type,

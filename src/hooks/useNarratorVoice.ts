@@ -89,6 +89,7 @@ export function useNarratorVoice(config: Partial<NarratorVoiceConfig> = {}) {
   const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([])
   const [selectedVoice, setSelectedVoice] = useState<SpeechSynthesisVoice | null>(null)
   const [elevenLabsAvailable, setElevenLabsAvailable] = useState(false)
+  const [elevenLabsBlocked, setElevenLabsBlocked] = useState(false) // Track if ElevenLabs blocked us
   const [characterUsage, setCharacterUsage] = useState(0)
 
   const queueRef = useRef<string[]>([])
@@ -182,18 +183,16 @@ export function useNarratorVoice(config: Partial<NarratorVoiceConfig> = {}) {
 
   // ElevenLabs TTS function
   const speakWithElevenLabs = useCallback(async (text: string): Promise<boolean> => {
-    if (!ELEVENLABS_API_KEY) return false
+    if (!ELEVENLABS_API_KEY || elevenLabsBlocked) return false
 
     // Check character limit
     const usage = getCharacterUsage()
     if (usage.used + text.length > CHAR_LIMIT_MONTHLY) {
-      console.warn('[NarratorVoice] ElevenLabs character limit reached, falling back to browser TTS')
+      console.warn('[NarratorVoice] ElevenLabs character limit reached, using browser TTS')
       return false
     }
 
     try {
-      console.log('[NarratorVoice] Using ElevenLabs for:', text.slice(0, 50) + '...')
-
       // Use the streaming endpoint with output_format for better quality
       const response = await fetch(
         `https://api.elevenlabs.io/v1/text-to-speech/${ELEVENLABS_VOICE_ID}?output_format=mp3_44100_128`,
@@ -218,8 +217,14 @@ export function useNarratorVoice(config: Partial<NarratorVoiceConfig> = {}) {
       )
 
       if (!response.ok) {
-        const errorText = await response.text()
-        console.error('[NarratorVoice] ElevenLabs error:', response.status, errorText)
+        // Handle 401/403 errors silently - ElevenLabs blocked us, disable for this session
+        if (response.status === 401 || response.status === 403) {
+          console.warn('[NarratorVoice] ElevenLabs blocked, using browser TTS')
+          setElevenLabsBlocked(true)
+          return false
+        }
+        // Other errors - just log warning and fall back
+        console.warn('[NarratorVoice] ElevenLabs unavailable, using browser TTS')
         return false
       }
 
@@ -255,16 +260,15 @@ export function useNarratorVoice(config: Partial<NarratorVoiceConfig> = {}) {
           resolve(false)
         }
 
-        audio.play().catch(err => {
-          console.error('[NarratorVoice] Play error:', err)
+        audio.play().catch(() => {
           resolve(false)
         })
       })
-    } catch (error) {
-      console.error('[NarratorVoice] ElevenLabs error:', error)
+    } catch {
+      // Network error or other issue - silently fall back to browser TTS
       return false
     }
-  }, [])
+  }, [elevenLabsBlocked])
 
   // Fallback to Web Speech API
   const speakWithWebSpeech = useCallback((text: string): Promise<boolean> => {
@@ -389,7 +393,7 @@ export function useNarratorVoice(config: Partial<NarratorVoiceConfig> = {}) {
     availableVoices,
     selectedVoice,
     // ElevenLabs stats
-    elevenLabsAvailable,
+    elevenLabsAvailable: elevenLabsAvailable && !elevenLabsBlocked,
     characterUsage,
     characterLimit: CHAR_LIMIT_MONTHLY,
   }

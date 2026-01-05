@@ -46,30 +46,30 @@ export interface AnimaVoice {
 // CONSTANTS - Tuned for ambient, not notifications!
 // ============================================================================
 
-// Frequency range - sub-bass to bass (ambient, not notification)
-const MIN_FREQ = 55    // A1 - molto basso
-const MAX_FREQ = 165   // E3 - ancora basso
+// Frequency range - bass to mid (udibile su laptop speakers)
+const MIN_FREQ = 110   // A2 - basso udibile
+const MAX_FREQ = 440   // A4 - mid range
 
 // Duration range
 const MIN_DURATION = 1.0  // minimo 1 sec (no clicks!)
 const MAX_DURATION = 5.0  // massimo 5 sec (pad lungo)
 
-// Volume - MOLTO basso per essere ambient
-const MAX_VOLUME = 0.02
+// Volume - più udibile ma ancora ambient
+const MAX_VOLUME = 0.15
 
 // Modulation (vibrato) rate
 const MIN_MOD = 0.05   // quasi statico
 const MAX_MOD = 0.5    // vibrato lento
 
-// Threshold per decidere se vocalizzare
-// LOWERED: was 0.8, now 0.4 to make vocalization more frequent
-const VOCALIZE_THRESHOLD = 0.4
+// Threshold per decidere se vocalizzare (somma dei 4 segnali normalizzati)
+// Più basso = più vocalizzazioni
+const VOCALIZE_THRESHOLD = 1.2
 
-// Maximum concurrent voices - INCREASED for richer soundscape
-const MAX_CONCURRENT_VOICES = 5
+// Maximum concurrent voices for richer soundscape
+const MAX_CONCURRENT_VOICES = 8
 
-// Cooldown tra vocalizzazioni della stessa Anima (ms) - REDUCED for more activity
-const VOCALIZE_COOLDOWN = 2000
+// Cooldown tra vocalizzazioni della stessa Anima (ms)
+const VOCALIZE_COOLDOWN = 3000
 
 // ============================================================================
 // SIGNAL TO AUDIO MAPPING

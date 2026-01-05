@@ -236,7 +236,9 @@ export function createPrimordialAnima(tick: number): AnimaType {
     position: {
       x: randomInt(5, 75),
       y: randomInt(5, 55), // Distribuite su tutto lo spazio verticale
-      z: 0, // Start at surface level (TRUE 3D!)
+      // TRUE 3D: Initial Z varies based on body type and random chance
+      // Some start on surface (0), some in water (-5 to 0), some in air (0 to 10)
+      z: randomBetween(-5, 10) * (Math.random() > 0.6 ? 1 : 0.3),
     },
     energy: ANIMA.INITIAL_ENERGY,
     size: ANIMA.INITIAL_SIZE,
@@ -1791,7 +1793,8 @@ function inheritMorphology(
   const nnTraits = extractVisualTraitsFromNN(childBrain?.neuralNetwork)
 
   // Intensità delle mutazioni basata sul "caos" della rete
-  const mutationIntensity = 0.5 + nnTraits.chaos * 1.5 // 0.5x - 2x
+  // Increased sensitivity for more visible evolution across generations
+  const mutationIntensity = 0.3 + nnTraits.chaos * 2.5 // 0.3x - 2.8x (more responsive to chaos)
 
   // === EREDITA PUNTI FORMA ===
   let shapePoints: ShapePoint[]
@@ -1868,8 +1871,8 @@ function inheritMorphology(
       0.2, 1.0
     ),
     colorShift: clamp(
-      ((parentMorph.colorShift + otherShift) / 2) + shiftMutation + nnTraits.shift * 25,
-      -80, 80
+      ((parentMorph.colorShift + otherShift) / 2) + shiftMutation + nnTraits.shift * 35,
+      -180, 180  // Full spectrum traversal for dramatic color evolution
     ),
     // CAMPI EMERGENTI
     shapePoints,

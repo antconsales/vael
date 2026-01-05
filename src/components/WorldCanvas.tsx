@@ -308,6 +308,10 @@ interface WorldCanvasProps {
   pseudo3DEnabled?: boolean
   /** Tick corrente per SmartCamera */
   currentTick?: number
+  /** Override zoom level from parent (for stream mode zoom out) */
+  zoomOverride?: number
+  /** Callback per eventi cosmici (aurora, eclipse, etc.) */
+  onCosmicEvent?: (eventType: string, duration: number) => void
 }
 
 // Default bounds per compatibilità
@@ -345,6 +349,8 @@ export default function WorldCanvas({
   smartCameraEnabled = false,
   pseudo3DEnabled = true,
   currentTick = 0,
+  zoomOverride,
+  onCosmicEvent,
 }: WorldCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const animationRef = useRef<number | null>(null)
@@ -356,6 +362,7 @@ export default function WorldCanvas({
   const environmentRef = useRef<EnvironmentState>(createEnvironmentState(WORLD_WIDTH, WORLD_HEIGHT))
   const cosmicManagerRef = useRef<CosmicEventManager>(createCosmicEventManager())
   const visualSignaturesRef = useRef<Map<string, VisualSignature>>(new Map())
+  const triggeredCosmicEventsRef = useRef<Set<string>>(new Set())  // Track events that already triggered sound
 
   // Smart Camera AI ref
   const smartCameraRef = useRef<SmartCameraAI | null>(null)
@@ -395,6 +402,13 @@ export default function WorldCanvas({
   const [panX, setPanX] = useState(0)
   const [panY, setPanY] = useState(0)
 
+  // Apply zoom override from parent (for stream mode zoom out)
+  useEffect(() => {
+    if (zoomOverride !== undefined) {
+      setZoom(zoomOverride)
+    }
+  }, [zoomOverride])
+
   // 3D Rotation state (degrees)
   const [tilt, setTilt] = useState(0)   // X-axis rotation (pitch - look up/down)
   const [orbit, setOrbit] = useState(0) // Y-axis rotation (yaw - look left/right)
@@ -402,6 +416,10 @@ export default function WorldCanvas({
   // Smooth rotation targets (for lerp)
   const [targetTilt, setTargetTilt] = useState(0)
   const [targetOrbit, setTargetOrbit] = useState(0)
+
+  // Refs per accesso dal loop di animazione senza trigger re-render
+  const targetTiltRef = useRef(0)
+  const targetOrbitRef = useRef(0)
 
   // Camera ref for animation loop access
   const cameraRef = useRef({ zoom: 1, panX: 0, panY: 0, tilt: 0, orbit: 0 })
@@ -467,7 +485,8 @@ export default function WorldCanvas({
         existing.hue = anima.hue
         existing.morphology = anima.morphology
         existing.body = anima.body
-        existing.depth = anima.depth
+        // Use real altitude (position.z) for 3D projection; fallback to legacy depth
+        existing.depth = anima.position?.z ?? anima.depth ?? 0
         // Aggiorna stile movimento quando il corpo evolve
         existing.movementStyle = determineMovementStyle(anima.body)
       } else {
@@ -485,6 +504,7 @@ export default function WorldCanvas({
           movementStyle: determineMovementStyle(anima.body),
           velocityX: 0,
           velocityY: 0,
+          depth: anima.position?.z ?? anima.depth ?? 0,
         })
       }
     }
@@ -495,19 +515,26 @@ export default function WorldCanvas({
     cameraRef.current = { zoom, panX, panY, tilt, orbit }
   }, [zoom, panX, panY, tilt, orbit])
 
+  // Sync target rotation refs con state (per accesso dall'interval senza re-render)
+  useEffect(() => {
+    targetTiltRef.current = targetTilt
+    targetOrbitRef.current = targetOrbit
+  }, [targetTilt, targetOrbit])
+
   // Smooth rotation interpolation (lerp towards target)
+  // OTTIMIZZATO: usa refs invece di state per evitare recreazione interval ad ogni cambio target
   useEffect(() => {
     const interval = setInterval(() => {
-      setTilt(current => current + (targetTilt - current) * ROTATION_LERP)
-      setOrbit(current => current + (targetOrbit - current) * ROTATION_LERP)
+      setTilt(current => current + (targetTiltRef.current - current) * ROTATION_LERP)
+      setOrbit(current => current + (targetOrbitRef.current - current) * ROTATION_LERP)
     }, 16) // ~60fps
 
     return () => clearInterval(interval)
-  }, [targetTilt, targetOrbit])
+  }, []) // Empty deps - l'interval vive per sempre e legge dai refs
 
   // Smart Camera AI - LLM CAMERA DIRECTOR
   // Uses Gemini to make intelligent, story-driven camera decisions
-  // Calls LLM every ~5 seconds, not every frame
+  // Il CameraDirectorAI ha già il suo throttling interno (8 sec tra richieste)
   useEffect(() => {
     if (!smartCameraEnabled) return
 
@@ -605,7 +632,7 @@ export default function WorldCanvas({
       return 'Void'
     }
 
-    // Update Camera Director (async, but only when needed)
+    // Update Camera Director (async, il throttling è gestito internamente dal CameraDirectorAI)
     const updateCameraDirector = async () => {
       if (!cameraDirectorRef.current) return
 
@@ -617,8 +644,11 @@ export default function WorldCanvas({
       }
     }
 
-    // Trigger camera update (non-blocking)
-    updateCameraDirector()
+    // Trigger camera update solo ogni ~60 ticks (~1 secondo) per risparmiare CPU
+    // Il CameraDirectorAI ha il suo throttling interno per le chiamate LLM
+    if (currentTick % 60 === 0) {
+      updateCameraDirector()
+    }
 
     // Get current shot and apply smooth transitions
     const shot = currentShotRef.current || cameraDirectorRef.current?.getCurrentShot()
@@ -642,12 +672,59 @@ export default function WorldCanvas({
       setTargetTilt(shot.tilt + tiltOscillation)
       setTargetOrbit(shot.orbit + orbitOscillation)
     } else {
-      // Fallback: slow panoramic sweep while waiting for first shot
-      const fallbackZoom = 0.4
-      const fallbackTilt = 25 + Math.sin(currentTick * 0.0004) * 5
-      const fallbackOrbit = Math.sin(currentTick * 0.0003) * 15
+      // Heuristic fallback when no LLM director: follow interesting clusters
+      const centerOfMass = animaeArray.reduce(
+        (acc, a) => {
+          acc.x += a.position.x
+          acc.y += a.position.y
+          return acc
+        },
+        { x: 0, y: 0 }
+      )
+      centerOfMass.x /= population
+      centerOfMass.y /= population
 
-      setZoom(current => current + (fallbackZoom - current) * 0.005)
+      const scoreAnima = (a: (typeof animaeArray)[number]) => {
+        let score = 0
+        const stateScores: Record<string, number> = {
+          transcending: 90,
+          dying: 70,
+          fighting: 60,
+          creating: 45,
+          bonding: 40,
+          dreaming: 35,
+          exploring: 20,
+        }
+        score += stateScores[a.state] || 10
+        score += Math.max(0, 50 - a.energy) * 0.6
+        score += (a.generation || 1) * 3
+        score += (a.emotion === 'anxious' ? 15 : 0) + (a.emotion === 'euphoric' ? 10 : 0)
+        return score
+      }
+
+      const mostInteresting = animaeArray.reduce(
+        (best, current) => {
+          const s = scoreAnima(current)
+          if (!best || s > best.score) return { anima: current, score: s }
+          return best
+        },
+        null as { anima: (typeof animaeArray)[number]; score: number } | null
+      )
+
+      const focus = mostInteresting?.anima?.position || centerOfMass
+      const targetPanX = -(focus.x / WORLD_WIDTH - 0.5) * canvas.width * 0.45
+      const targetPanY = -(focus.y / WORLD_HEIGHT - 0.5) * canvas.height * 0.45
+
+      const lerpSpeed = 0.01
+      const focusZoom = mostInteresting ? 0.6 : 0.45
+
+      setPanX(current => current + (targetPanX - current) * lerpSpeed)
+      setPanY(current => current + (targetPanY - current) * lerpSpeed)
+      setZoom(current => current + (focusZoom - current) * lerpSpeed)
+
+      // Keep subtle motion so the stream never feels static
+      const fallbackTilt = 22 + Math.sin(currentTick * 0.00035) * 6
+      const fallbackOrbit = Math.sin(currentTick * 0.00028) * 18
       setTargetTilt(fallbackTilt)
       setTargetOrbit(fallbackOrbit)
     }
@@ -1008,9 +1085,31 @@ export default function WorldCanvas({
     // Update visual systems
     const season = cycle === 'night' ? 'winter' : cycle === 'day' ? 'summer' : 'spring'
     environmentRef.current = updateEnvironment(environmentRef.current, tick, season)
+
+    // Track events before update
+    const prevEventIds = new Set(cosmicManagerRef.current.events.map(e => e.id))
     cosmicManagerRef.current = updateCosmicEvents(cosmicManagerRef.current, tick, WORLD_WIDTH, WORLD_HEIGHT)
 
-    // Clear with dark background
+    // Detect new cosmic events and trigger sounds
+    if (onCosmicEvent) {
+      for (const event of cosmicManagerRef.current.events) {
+        if (!prevEventIds.has(event.id) && !triggeredCosmicEventsRef.current.has(event.id)) {
+          // New event! Trigger sound
+          triggeredCosmicEventsRef.current.add(event.id)
+          // Convert tick duration to seconds (assuming ~60fps, 800 ticks = ~13 seconds)
+          const durationSec = event.duration / 60
+          onCosmicEvent(event.type, durationSec)
+        }
+      }
+      // Clean up old event IDs
+      const currentIds = new Set(cosmicManagerRef.current.events.map(e => e.id))
+      triggeredCosmicEventsRef.current.forEach(id => {
+        if (!currentIds.has(id)) triggeredCosmicEventsRef.current.delete(id)
+      })
+    }
+
+    // Clear with dark background - reset state to ensure clean slate
+    ctx.globalAlpha = 1
     ctx.fillStyle = '#0a0a0f'
     ctx.fillRect(0, 0, width, height)
 
@@ -1180,12 +1279,7 @@ export default function WorldCanvas({
       }
     }
 
-    // Apply cycle lighting
-    const brightness = CYCLE_BRIGHTNESS[cycle]
-    if (brightness < 1) {
-      ctx.fillStyle = `rgba(0, 0, 20, ${1 - brightness})`
-      ctx.fillRect(0, 0, width, height)
-    }
+    // NOTE: Cycle lighting moved to AFTER ctx.restore() to prevent dark rectangle
 
     // ==========================================
     // PSEUDO-3D SHADOWS LAYER (drawn first, below Animae)
@@ -1274,6 +1368,66 @@ export default function WorldCanvas({
 
     // Restore camera transformation
     ctx.restore()
+
+    // ==========================================
+    // CYCLE LIGHTING (Applied to WHOLE screen, after camera restore)
+    // This prevents the dark rectangle issue
+    // ==========================================
+    const brightness = CYCLE_BRIGHTNESS[cycle]
+    if (brightness < 1) {
+      ctx.fillStyle = `rgba(0, 0, 20, ${1 - brightness})`
+      ctx.fillRect(0, 0, width, height)
+    }
+
+    // ==========================================
+    // WORLD EDGE BLUR (Softens any visible world boundaries)
+    // Draws a large subtle radial gradient to blend world into cosmos
+    // ==========================================
+    const centerX = width / 2
+    const centerY = height / 2
+    const maxRadius = Math.sqrt(centerX * centerX + centerY * centerY)
+
+    // Subtle radial gradient from transparent center to dark edges
+    const worldBlur = ctx.createRadialGradient(centerX, centerY, maxRadius * 0.5, centerX, centerY, maxRadius)
+    worldBlur.addColorStop(0, 'rgba(10, 10, 15, 0)')
+    worldBlur.addColorStop(0.7, 'rgba(10, 10, 15, 0.1)')
+    worldBlur.addColorStop(1, 'rgba(10, 10, 15, 0.3)')
+    ctx.fillStyle = worldBlur
+    ctx.fillRect(0, 0, width, height)
+
+    // ==========================================
+    // VIGNETTE OVERLAY (Hides any visible world boundaries)
+    // Creates a smooth fade at edges for infinite universe feel
+    // ==========================================
+    const vignetteSize = Math.min(width, height) * 0.3
+
+    // Top edge vignette
+    const topVig = ctx.createLinearGradient(0, 0, 0, vignetteSize)
+    topVig.addColorStop(0, 'rgba(10, 10, 15, 0.4)')
+    topVig.addColorStop(1, 'rgba(10, 10, 15, 0)')
+    ctx.fillStyle = topVig
+    ctx.fillRect(0, 0, width, vignetteSize)
+
+    // Bottom edge vignette
+    const botVig = ctx.createLinearGradient(0, height - vignetteSize, 0, height)
+    botVig.addColorStop(0, 'rgba(10, 10, 15, 0)')
+    botVig.addColorStop(1, 'rgba(10, 10, 15, 0.4)')
+    ctx.fillStyle = botVig
+    ctx.fillRect(0, height - vignetteSize, width, vignetteSize)
+
+    // Left edge vignette
+    const leftVig = ctx.createLinearGradient(0, 0, vignetteSize, 0)
+    leftVig.addColorStop(0, 'rgba(10, 10, 15, 0.3)')
+    leftVig.addColorStop(1, 'rgba(10, 10, 15, 0)')
+    ctx.fillStyle = leftVig
+    ctx.fillRect(0, 0, vignetteSize, height)
+
+    // Right edge vignette
+    const rightVig = ctx.createLinearGradient(width - vignetteSize, 0, width, 0)
+    rightVig.addColorStop(0, 'rgba(10, 10, 15, 0)')
+    rightVig.addColorStop(1, 'rgba(10, 10, 15, 0.3)')
+    ctx.fillStyle = rightVig
+    ctx.fillRect(width - vignetteSize, 0, vignetteSize, height)
 
     // Update time and tick
     timeRef.current += 0.016 // ~60fps
@@ -2047,8 +2201,8 @@ function drawWave(
 }
 
 /**
- * Disegna le zone frontiera agli angoli del mondo.
- * Queste zone attraggono le Animae verso i bordi per l'espansione Game of Life.
+ * Frontier zones - disabled to prevent visible world boundaries.
+ * The world now blends seamlessly into the cosmic background.
  */
 function drawFrontierZones(
   ctx: CanvasRenderingContext2D,
@@ -2060,59 +2214,8 @@ function drawFrontierZones(
   offsetY: number,
   time: number
 ) {
-  const frontierZones = [
-    { x1: 0, y1: 0, x2: worldW * 0.15, y2: worldH * 0.2 },           // Top-Left
-    { x1: worldW * 0.85, y1: 0, x2: worldW, y2: worldH * 0.2 },      // Top-Right
-    { x1: 0, y1: worldH * 0.8, x2: worldW * 0.15, y2: worldH },      // Bottom-Left
-    { x1: worldW * 0.85, y1: worldH * 0.8, x2: worldW, y2: worldH }, // Bottom-Right
-  ]
-
-  const frontierPulse = 0.8 + Math.sin(time * 0.8) * 0.2
-  const frontierHue = 160 // Verde-turchese (frontiera = opportunità)
-
-  for (const frontier of frontierZones) {
-    const fx1 = (frontier.x1 - offsetX) * scaleX
-    const fy1 = (frontier.y1 - offsetY) * scaleY
-    const fx2 = (frontier.x2 - offsetX) * scaleX
-    const fy2 = (frontier.y2 - offsetY) * scaleY
-    const fw = fx2 - fx1
-    const fh = fy2 - fy1
-
-    // Skip if outside visible area
-    if (fw <= 0 || fh <= 0) continue
-
-    // Glow gradient from corner toward center
-    const centerX = (fx1 + fx2) / 2
-    const centerY = (fy1 + fy2) / 2
-    const maxDist = Math.sqrt(fw * fw + fh * fh)
-
-    const frontierGradient = ctx.createRadialGradient(
-      centerX, centerY, 0,
-      centerX, centerY, maxDist * 0.7
-    )
-    frontierGradient.addColorStop(0, `hsla(${frontierHue}, 60%, 40%, ${0.15 * frontierPulse})`)
-    frontierGradient.addColorStop(0.5, `hsla(${frontierHue}, 50%, 30%, ${0.08 * frontierPulse})`)
-    frontierGradient.addColorStop(1, `hsla(${frontierHue}, 40%, 20%, 0)`)
-
-    ctx.fillStyle = frontierGradient
-    ctx.fillRect(fx1, fy1, fw, fh)
-
-    // Small sparkles in frontier zones for visual interest
-    const sparkleCount = 3
-    for (let i = 0; i < sparkleCount; i++) {
-      const sparklePhase = (time * 0.5 + i * 2.1) % 3
-      if (sparklePhase < 1) {
-        const sx = fx1 + ((time * 17 + i * 31) % fw)
-        const sy = fy1 + ((time * 23 + i * 37) % fh)
-        const sparkleAlpha = (1 - sparklePhase) * 0.5
-
-        ctx.fillStyle = `hsla(${frontierHue + 20}, 70%, 70%, ${sparkleAlpha})`
-        ctx.beginPath()
-        ctx.arc(sx, sy, 2 + sparklePhase * 3, 0, Math.PI * 2)
-        ctx.fill()
-      }
-    }
-  }
+  // Intentionally empty - no frontier zones to avoid visible boundaries
+  // All edge blending is now done via vignette overlays AFTER ctx.restore()
 }
 
 // ============================================================================
@@ -3229,14 +3332,13 @@ function drawResource(
   const baseX = (resource.position.x - offsetX) * scaleX
   const baseY = (resource.position.y - offsetY) * scaleY
 
-  // Le risorse hanno profondità basata sul tipo:
-  // Organic: sulla superficie (depth ~ 0)
-  // Inorganic: leggermente sotto (-10 to 10)
-  // Alien: variabile e strano (-50 to 50)
+  // Resources stay on the SAME visual plane as Animae for consistency
+  // Only slight depth variation to avoid z-fighting, but all on surface level
+  // This fixes the "different plane" issue where inorganic looked disconnected
   let resourceDepth = resource.depth ?? 0
-  if (category === 'organic') resourceDepth = (resourceDepth || 0) * 5 // Range piccolo
-  else if (category === 'inorganic') resourceDepth = (resourceDepth || 0) * 10
-  else if (category === 'alien') resourceDepth = (resourceDepth || 0) * 30 // Range più ampio
+  if (category === 'organic') resourceDepth = (resourceDepth || 0) * 2 // Very slight
+  else if (category === 'inorganic') resourceDepth = (resourceDepth || 0) * 2 // Same as organic
+  else if (category === 'alien') resourceDepth = (resourceDepth || 0) * 5 // Slight variation for alien
 
   // Applica proiezione 3D se abbiamo le dimensioni del canvas
   let x = baseX
@@ -3260,14 +3362,14 @@ function drawResource(
 
   const visual = resource.visual
 
-  // Base size basato su quantità - risorse MOLTO più piccole delle Animae
-  // Le risorse sono oggetti statici di background, non protagonisti
+  // Base size based on quantity - visible but not dominant
+  // Optimized for streaming: must be visible even at low resolution
   const quantityRatio = resource.quantity / resource.maxQuantity
-  const baseSize = 1 + quantityRatio * 2 // 1-3 unità base
+  const baseSize = 3 + quantityRatio * 4 // 3-7 base units (increased)
   const scale = Math.min(scaleX, scaleY)
-  // Risorse piccole ma visibili - circa 3-6 pixel
-  // Applica depthScale per proiezione 3D
-  const size = Math.max(3, baseSize * visual.scale * scale * 0.04 * depthScale)
+  // Larger resources for stream visibility - approximately 10-18 pixels
+  // Apply depthScale for 3D projection
+  const size = Math.max(10, baseSize * visual.scale * scale * 0.08 * depthScale)
 
   // Pulse basato sulla CATEGORIA (emergente dalla fisica)
   // Organic: pulsazione lenta perché rigenera
@@ -3689,24 +3791,47 @@ function drawWindEffect(
   intensity: number,
   time: number
 ) {
-  // Linee curve che indicano il vento
-  const numLines = 8
-  ctx.strokeStyle = `rgba(200, 220, 255, ${intensity * 0.3})`
-  ctx.lineWidth = 1
+  // Enhanced wind effect - more visible with multiple layers
+  const effectRadius = radius * 1.5 // Larger area
+  const numLines = 12 // More lines
+
+  // Background glow for wind area
+  const gradient = ctx.createRadialGradient(x, y, 0, x, y, effectRadius)
+  gradient.addColorStop(0, `rgba(200, 220, 255, ${intensity * 0.15})`)
+  gradient.addColorStop(0.5, `rgba(180, 200, 255, ${intensity * 0.08})`)
+  gradient.addColorStop(1, 'rgba(150, 180, 255, 0)')
+  ctx.beginPath()
+  ctx.arc(x, y, effectRadius, 0, Math.PI * 2)
+  ctx.fillStyle = gradient
+  ctx.fill()
+
+  // Wind lines - more visible
+  ctx.strokeStyle = `rgba(200, 220, 255, ${0.4 + intensity * 0.5})`
+  ctx.lineWidth = 2
 
   for (let i = 0; i < numLines; i++) {
     const offset = (time * 2 + i * 0.5) % 2 - 1
-    const lineY = y + (i - numLines / 2) * (radius / numLines) * 2
+    const lineY = y + (i - numLines / 2) * (effectRadius / numLines) * 2
 
     ctx.beginPath()
-    ctx.moveTo(x - radius, lineY + Math.sin(time + i) * 5)
+    ctx.moveTo(x - effectRadius, lineY + Math.sin(time + i) * 8)
     ctx.quadraticCurveTo(
       x,
-      lineY + Math.sin(time * 2 + i) * 10 * offset,
-      x + radius,
-      lineY + Math.sin(time + i + 1) * 5
+      lineY + Math.sin(time * 2 + i) * 15 * offset,
+      x + effectRadius,
+      lineY + Math.sin(time + i + 1) * 8
     )
     ctx.stroke()
+  }
+
+  // Add floating particles
+  ctx.fillStyle = `rgba(220, 240, 255, ${0.5 + intensity * 0.4})`
+  for (let i = 0; i < 8; i++) {
+    const px = x + Math.sin(time * 1.5 + i * 0.8) * effectRadius * 0.8
+    const py = y + Math.cos(time * 0.8 + i * 1.2) * effectRadius * 0.5
+    ctx.beginPath()
+    ctx.arc(px, py, 2 + Math.sin(time * 3 + i) * 1, 0, Math.PI * 2)
+    ctx.fill()
   }
 }
 
@@ -3718,31 +3843,47 @@ function drawRainEffect(
   intensity: number,
   time: number
 ) {
-  // Gocce di pioggia
-  const numDrops = Math.floor(20 * intensity)
-  ctx.strokeStyle = `rgba(100, 150, 255, ${intensity * 0.5})`
-  ctx.lineWidth = 1
+  // Enhanced rain effect - more visible
+  const effectRadius = radius * 1.5
+
+  // Misty background glow
+  const mistGradient = ctx.createRadialGradient(x, y, 0, x, y, effectRadius)
+  mistGradient.addColorStop(0, `rgba(100, 150, 255, ${0.2 + intensity * 0.15})`)
+  mistGradient.addColorStop(0.5, `rgba(80, 130, 230, ${0.1 + intensity * 0.1})`)
+  mistGradient.addColorStop(1, 'rgba(60, 110, 200, 0)')
+  ctx.beginPath()
+  ctx.arc(x, y, effectRadius, 0, Math.PI * 2)
+  ctx.fillStyle = mistGradient
+  ctx.fill()
+
+  // Rain drops - more and more visible
+  const numDrops = Math.floor(40 * intensity)
+  ctx.lineWidth = 2
 
   for (let i = 0; i < numDrops; i++) {
-    const dropX = x + (Math.sin(i * 1.7) * 2 - 1) * radius
-    const dropY = y + ((time * 3 + i * 0.3) % 2 - 1) * radius
-    const dropLength = 3 + Math.random() * 5
+    const dropX = x + (Math.sin(i * 1.7) * 2 - 1) * effectRadius
+    const dropY = y + ((time * 4 + i * 0.25) % 2 - 1) * effectRadius
+    const dropLength = 6 + Math.random() * 8
+    const dropAlpha = 0.5 + intensity * 0.4
 
+    ctx.strokeStyle = `rgba(150, 190, 255, ${dropAlpha})`
     ctx.beginPath()
     ctx.moveTo(dropX, dropY)
-    ctx.lineTo(dropX, dropY + dropLength)
+    ctx.lineTo(dropX - 1, dropY + dropLength)
     ctx.stroke()
   }
 
-  // Alone di umidità
-  const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius)
-  gradient.addColorStop(0, `rgba(100, 150, 255, ${intensity * 0.1})`)
-  gradient.addColorStop(1, 'rgba(100, 150, 255, 0)')
+  // Splash effects at bottom
+  for (let i = 0; i < 5; i++) {
+    const splashX = x + (Math.sin(i * 2.1 + time) * 2 - 1) * effectRadius * 0.7
+    const splashY = y + effectRadius * 0.4
+    const splashSize = 3 + Math.sin(time * 5 + i * 1.5) * 2
 
-  ctx.beginPath()
-  ctx.arc(x, y, radius, 0, Math.PI * 2)
-  ctx.fillStyle = gradient
-  ctx.fill()
+    ctx.beginPath()
+    ctx.arc(splashX, splashY, splashSize, 0, Math.PI * 2)
+    ctx.fillStyle = `rgba(150, 200, 255, ${0.3 + intensity * 0.3})`
+    ctx.fill()
+  }
 }
 
 function drawGravityStormEffect(
@@ -3753,38 +3894,59 @@ function drawGravityStormEffect(
   intensity: number,
   time: number
 ) {
-  // Linee distorte che convergono verso punti casuali
-  const numLines = 12
+  // Enhanced gravity storm - dramatic red vortex
+  const effectRadius = radius * 1.8
+  const numLines = 16
   const gravityAngle = time * 2
 
-  ctx.strokeStyle = `rgba(255, 100, 100, ${intensity * 0.4})`
-  ctx.lineWidth = 2
+  // Intense background glow
+  const gradient = ctx.createRadialGradient(x, y, 0, x, y, effectRadius)
+  gradient.addColorStop(0, `rgba(255, 80, 30, ${0.35 + intensity * 0.25})`)
+  gradient.addColorStop(0.4, `rgba(255, 50, 0, ${0.2 + intensity * 0.15})`)
+  gradient.addColorStop(0.7, `rgba(200, 30, 0, ${0.1 + intensity * 0.1})`)
+  gradient.addColorStop(1, 'rgba(150, 0, 0, 0)')
+  ctx.beginPath()
+  ctx.arc(x, y, effectRadius, 0, Math.PI * 2)
+  ctx.fillStyle = gradient
+  ctx.fill()
 
-  // Centro instabile della gravità
-  const centerX = x + Math.cos(gravityAngle) * radius * 0.3
-  const centerY = y + Math.sin(gravityAngle * 1.3) * radius * 0.3
+  // Unstable gravity center
+  const centerX = x + Math.cos(gravityAngle) * effectRadius * 0.2
+  const centerY = y + Math.sin(gravityAngle * 1.3) * effectRadius * 0.2
 
+  // Converging distortion lines
+  ctx.lineWidth = 3
   for (let i = 0; i < numLines; i++) {
-    const angle = (i / numLines) * Math.PI * 2
-    const startX = x + Math.cos(angle) * radius
-    const startY = y + Math.sin(angle) * radius
+    const angle = (i / numLines) * Math.PI * 2 + time * 0.5
+    const startX = x + Math.cos(angle) * effectRadius
+    const startY = y + Math.sin(angle) * effectRadius
+    const lineAlpha = 0.4 + intensity * 0.5
 
+    ctx.strokeStyle = `rgba(255, 120, 80, ${lineAlpha})`
     ctx.beginPath()
     ctx.moveTo(startX, startY)
     ctx.lineTo(centerX, centerY)
     ctx.stroke()
   }
 
-  // Alone rosso-arancio
-  const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius)
-  gradient.addColorStop(0, `rgba(255, 100, 50, ${intensity * 0.2})`)
-  gradient.addColorStop(0.5, `rgba(255, 50, 0, ${intensity * 0.1})`)
-  gradient.addColorStop(1, 'rgba(255, 0, 0, 0)')
-
+  // Central vortex
   ctx.beginPath()
-  ctx.arc(x, y, radius, 0, Math.PI * 2)
-  ctx.fillStyle = gradient
+  ctx.arc(centerX, centerY, 8 + Math.sin(time * 4) * 3, 0, Math.PI * 2)
+  ctx.fillStyle = `rgba(255, 200, 100, ${0.6 + intensity * 0.3})`
   ctx.fill()
+
+  // Debris particles
+  for (let i = 0; i < 10; i++) {
+    const angle = time * 2 + (i / 10) * Math.PI * 2
+    const dist = effectRadius * 0.3 + Math.sin(time * 3 + i) * effectRadius * 0.4
+    const px = x + Math.cos(angle) * dist
+    const py = y + Math.sin(angle) * dist
+
+    ctx.beginPath()
+    ctx.arc(px, py, 3, 0, Math.PI * 2)
+    ctx.fillStyle = `rgba(255, 150, 80, ${0.5 + intensity * 0.3})`
+    ctx.fill()
+  }
 }
 
 function drawTimeRippleEffect(
@@ -3801,7 +3963,7 @@ function drawTimeRippleEffect(
   for (let i = 0; i < numRings; i++) {
     const phase = ((time * 0.3 + i / numRings) % 1)
     const ringRadius = radius * phase
-    const alpha = (1 - phase) * intensity * 0.5
+    const alpha = (1 - phase) * intensity * 0.7
 
     ctx.beginPath()
     ctx.arc(x, y, ringRadius, 0, Math.PI * 2)
@@ -3812,7 +3974,7 @@ function drawTimeRippleEffect(
 
   // Gradiente viola-blu per distorsione temporale
   const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius)
-  gradient.addColorStop(0, `rgba(150, 100, 255, ${intensity * 0.15})`)
+  gradient.addColorStop(0, `rgba(150, 100, 255, ${intensity * 0.35})`)
   gradient.addColorStop(1, 'rgba(100, 50, 200, 0)')
 
   ctx.beginPath()
@@ -3845,8 +4007,8 @@ function drawVoidBreezeEffect(
 
   // Gradiente scuro del vuoto
   const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius)
-  gradient.addColorStop(0, `rgba(20, 0, 50, ${intensity * 0.3})`)
-  gradient.addColorStop(0.7, `rgba(30, 0, 60, ${intensity * 0.1})`)
+  gradient.addColorStop(0, `rgba(20, 0, 50, ${intensity * 0.5})`)
+  gradient.addColorStop(0.7, `rgba(30, 0, 60, ${intensity * 0.25})`)
   gradient.addColorStop(1, 'rgba(0, 0, 0, 0)')
 
   ctx.beginPath()
@@ -3863,43 +4025,66 @@ function drawCrystalShowerEffect(
   intensity: number,
   time: number
 ) {
-  // Cristalli che cadono e brillano
-  const numCrystals = Math.floor(12 * intensity)
+  // Enhanced crystal shower - magical sparkling effect
+  const effectRadius = radius * 1.5
+  const numCrystals = Math.floor(25 * intensity)
 
+  // Brilliant cyan glow background
+  const gradient = ctx.createRadialGradient(x, y, 0, x, y, effectRadius)
+  gradient.addColorStop(0, `rgba(100, 255, 255, ${0.3 + intensity * 0.25})`)
+  gradient.addColorStop(0.4, `rgba(80, 220, 255, ${0.15 + intensity * 0.15})`)
+  gradient.addColorStop(1, 'rgba(50, 180, 255, 0)')
+  ctx.beginPath()
+  ctx.arc(x, y, effectRadius, 0, Math.PI * 2)
+  ctx.fillStyle = gradient
+  ctx.fill()
+
+  // Falling crystals
   for (let i = 0; i < numCrystals; i++) {
-    const cx = x + (Math.sin(i * 1.9 + time * 0.2) * 2 - 1) * radius * 0.9
-    const cyPhase = (time * 0.8 + i * 0.15) % 1
-    const cy = y + (cyPhase * 2 - 1) * radius
-    const size = 3 + Math.sin(time * 3 + i) * 1.5
-    const alpha = (1 - cyPhase) * intensity
+    const cx = x + (Math.sin(i * 1.9 + time * 0.2) * 2 - 1) * effectRadius * 0.9
+    const cyPhase = (time * 0.6 + i * 0.12) % 1
+    const cy = y + (cyPhase * 2 - 1) * effectRadius
+    const size = 5 + Math.sin(time * 3 + i) * 2
+    const alpha = 0.4 + (1 - cyPhase) * intensity * 0.5
 
-    // Forma cristallina
+    // Crystal shape with glow
     ctx.save()
     ctx.translate(cx, cy)
     ctx.rotate(time * 2 + i)
 
+    // Glow around crystal
+    const crystalGlow = ctx.createRadialGradient(0, 0, 0, 0, 0, size * 2)
+    crystalGlow.addColorStop(0, `hsla(${180 + i * 15}, 90%, 80%, ${alpha * 0.5})`)
+    crystalGlow.addColorStop(1, `hsla(${180 + i * 15}, 80%, 70%, 0)`)
+    ctx.beginPath()
+    ctx.arc(0, 0, size * 2, 0, Math.PI * 2)
+    ctx.fillStyle = crystalGlow
+    ctx.fill()
+
+    // Crystal diamond shape
     ctx.beginPath()
     ctx.moveTo(0, -size)
-    ctx.lineTo(size * 0.5, 0)
+    ctx.lineTo(size * 0.6, 0)
     ctx.lineTo(0, size)
-    ctx.lineTo(-size * 0.5, 0)
+    ctx.lineTo(-size * 0.6, 0)
     ctx.closePath()
-
-    ctx.fillStyle = `hsla(${180 + i * 20}, 80%, 70%, ${alpha})`
+    ctx.fillStyle = `hsla(${180 + i * 15}, 90%, 75%, ${alpha})`
     ctx.fill()
 
     ctx.restore()
   }
 
-  // Alone ciano brillante
-  const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius)
-  gradient.addColorStop(0, `rgba(100, 255, 255, ${intensity * 0.15})`)
-  gradient.addColorStop(1, 'rgba(50, 200, 255, 0)')
+  // Sparkle trail
+  for (let i = 0; i < 8; i++) {
+    const sparkX = x + Math.sin(time * 2 + i * 0.8) * effectRadius * 0.6
+    const sparkY = y + Math.cos(time * 1.5 + i * 1.1) * effectRadius * 0.6
+    const sparkSize = 2 + Math.sin(time * 8 + i * 2) * 1
 
-  ctx.beginPath()
-  ctx.arc(x, y, radius, 0, Math.PI * 2)
-  ctx.fillStyle = gradient
-  ctx.fill()
+    ctx.beginPath()
+    ctx.arc(sparkX, sparkY, sparkSize, 0, Math.PI * 2)
+    ctx.fillStyle = `rgba(200, 255, 255, ${0.6 + Math.sin(time * 6 + i) * 0.3})`
+    ctx.fill()
+  }
 }
 
 function drawDreamFogEffect(
@@ -3910,25 +4095,50 @@ function drawDreamFogEffect(
   intensity: number,
   time: number
 ) {
-  // Nebbia ondulante multicolore
+  // Enhanced dream fog - mystical purple mist
+  const effectRadius = radius * 1.4
   const numLayers = 4
 
+  // Main fog area with visible gradient
+  const mainGradient = ctx.createRadialGradient(x, y, 0, x, y, effectRadius)
+  mainGradient.addColorStop(0, `hsla(280, 60%, 60%, ${0.25 + intensity * 0.2})`)
+  mainGradient.addColorStop(0.5, `hsla(270, 50%, 50%, ${0.15 + intensity * 0.15})`)
+  mainGradient.addColorStop(1, `hsla(260, 40%, 40%, 0)`)
+  ctx.beginPath()
+  ctx.arc(x, y, effectRadius, 0, Math.PI * 2)
+  ctx.fillStyle = mainGradient
+  ctx.fill()
+
+  // Layered undulating fog clouds
   for (let layer = 0; layer < numLayers; layer++) {
-    const layerRadius = radius * (0.5 + layer * 0.2)
-    const hue = 280 + layer * 20 + Math.sin(time + layer) * 10
-    const wobbleX = Math.sin(time * 0.5 + layer) * 5
-    const wobbleY = Math.cos(time * 0.4 + layer) * 5
+    const layerRadius = effectRadius * (0.5 + layer * 0.2)
+    const hue = 280 + layer * 20 + Math.sin(time * 0.5 + layer) * 15
+    const wobbleX = Math.sin(time * 0.4 + layer * 0.8) * 15
+    const wobbleY = Math.cos(time * 0.3 + layer * 0.6) * 15
 
     const gradient = ctx.createRadialGradient(
       x + wobbleX, y + wobbleY, 0,
       x + wobbleX, y + wobbleY, layerRadius
     )
-    gradient.addColorStop(0, `hsla(${hue}, 60%, 60%, ${intensity * 0.15})`)
-    gradient.addColorStop(1, `hsla(${hue}, 50%, 50%, 0)`)
+    gradient.addColorStop(0, `hsla(${hue}, 55%, 65%, ${0.2 + intensity * 0.15})`)
+    gradient.addColorStop(0.6, `hsla(${hue}, 50%, 55%, ${0.1 + intensity * 0.1})`)
+    gradient.addColorStop(1, `hsla(${hue}, 45%, 50%, 0)`)
 
     ctx.beginPath()
     ctx.arc(x + wobbleX, y + wobbleY, layerRadius, 0, Math.PI * 2)
     ctx.fillStyle = gradient
+    ctx.fill()
+  }
+
+  // Dreamy floating particles
+  for (let i = 0; i < 6; i++) {
+    const px = x + Math.sin(time * 0.3 + i * 1.2) * effectRadius * 0.6
+    const py = y + Math.cos(time * 0.25 + i * 0.9) * effectRadius * 0.6
+    const particleSize = 3 + Math.sin(time * 2 + i) * 1.5
+
+    ctx.beginPath()
+    ctx.arc(px, py, particleSize, 0, Math.PI * 2)
+    ctx.fillStyle = `hsla(290, 60%, 75%, ${0.4 + Math.sin(time * 3 + i) * 0.2})`
     ctx.fill()
   }
 }
@@ -3976,7 +4186,7 @@ function drawQuantumFlickerEffect(
     }
   }
   ctx.closePath()
-  ctx.strokeStyle = `rgba(255, 255, 255, ${intensity * 0.3})`
+  ctx.strokeStyle = `rgba(255, 255, 255, ${intensity * 0.55})`
   ctx.lineWidth = 1
   ctx.stroke()
 }

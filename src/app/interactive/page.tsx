@@ -15,13 +15,11 @@ import { WorldState } from '@/lib/audio/WorldAudio'
 import useSemanticZoom from '@/hooks/useSemanticZoom'
 import WorldCanvas from '@/components/WorldCanvas'
 import Sidebar from '@/components/Sidebar'
-import StimuliPanel from '@/components/StimuliPanel'
-import MetricsPanel from '@/components/MetricsPanel'
+// StimuliPanel and MetricsPanel removed - consolidated into Sidebar
 import MapLegend, { LayerVisibility } from '@/components/MapLegend'
 import { DirectMessagePanel, PhaseIndicator, DirectMessageToast } from '@/components/DirectMessagePanel'
 import NeatVizPanel from '@/components/NeatVizPanel'
-import CosmoHUD, { useCosmoUI } from '@/components/CosmoHUD'
-import { getCosmoUIBridge } from '@/lib/cosmo/CosmoUIBridge'
+// CosmoHUD removed - was causing UI clutter with floating badges
 import { useGeminiNarrator } from '@/hooks/useGeminiNarrator'
 import { useNarratorVoice } from '@/hooks/useNarratorVoice'
 import { WORLD } from '@/lib/engine/constants'
@@ -40,8 +38,6 @@ const VolumeOffIcon = () => (
     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2" />
   </svg>
 )
-
-type PanelType = 'info' | 'stimuli' | 'metrics'
 
 export default function InteractivePage() {
   const {
@@ -85,8 +81,7 @@ export default function InteractivePage() {
   })
 
   const [showSidebar, setShowSidebar] = useState(true)
-  const [activePanel, setActivePanel] = useState<PanelType>('info')
-  const [neatPanelExpanded, setNeatPanelExpanded] = useState(true)
+  const [neatPanelExpanded, setNeatPanelExpanded] = useState(false) // Start collapsed
 
   // Fourth Wall System state
   const [showDirectMessages, setShowDirectMessages] = useState(false)
@@ -200,59 +195,11 @@ export default function InteractivePage() {
     }
   }, [snapshot, updateZoom])
 
-  // Update Cosmo UI Bridge with world state
-  useEffect(() => {
-    if (!snapshot || !stats) return
+  // REMOVED: Cosmo UI badges - were causing "random spawning" effect
+  // Stats are now shown only in the header bar, not duplicated as floating badges
 
-    const bridge = getCosmoUIBridge()
-
-    // Update world stats badges
-    bridge.addBadge({
-      id: 'world-population',
-      label: `${stats.population} Animae`,
-      variant: 'info',
-      icon: 'user',
-      position: 'top-left',
-    })
-
-    bridge.addBadge({
-      id: 'world-era',
-      label: stats.eraName,
-      variant: 'neutral',
-      icon: 'clock',
-      position: 'top-center',
-    })
-
-    // Average energy ring
-    bridge.setProgressRing({
-      id: 'world-avg-energy',
-      value: stats.averageEnergy,
-      variant: stats.averageEnergy < 30 ? 'error' :
-               stats.averageEnergy < 60 ? 'warning' : 'success',
-      size: 40,
-      showValue: true,
-      label: 'Avg Energy',
-      position: 'bottom-left',
-    })
-  }, [snapshot, stats])
-
-  // Welcome notification on first load
-  const welcomeShownRef = useRef(false)
-  useEffect(() => {
-    if (!snapshot || welcomeShownRef.current) return
-    welcomeShownRef.current = true
-
-    const bridge = getCosmoUIBridge()
-    bridge.addHudCard({
-      title: 'Benvenuto in VAEL',
-      content: 'Osserva le Animae vivere, evolvere, formare legami. Click su un\'Anima per saperne di più.',
-      variant: 'info',
-      icon: 'star',
-      position: 'bottom-right',
-      autoHideAfterSeconds: 8,
-      dismissible: true,
-    })
-  }, [snapshot])
+  // Welcome state - shown as inline tooltip, not floating card
+  const [showWelcome, setShowWelcome] = useState(true)
 
   const handleAnimaClick = useCallback(
     (anima: AnimaSnapshot) => {
@@ -261,33 +208,23 @@ export default function InteractivePage() {
 
       if (isNewSelection) {
         worldAudio.playDiscovery(anima.position)
-
-        // Show Anima info via CosmoUI
-        const bridge = getCosmoUIBridge()
-        bridge.addHudCard({
-          title: anima.name,
-          content: `Gen ${anima.generation} • ${anima.state} • ${Math.round(anima.energy)}% energia`,
-          variant: anima.energy < 30 ? 'warning' : 'success',
-          icon: 'star',
-          position: 'center-right',
-          autoHideAfterSeconds: 5,
-          dismissible: true,
-        })
-
-        // Update Anima-specific progress ring
-        bridge.setProgressRing({
-          id: `anima-${anima.id}-energy`,
-          value: anima.energy,
-          variant: anima.energy < 20 ? 'error' :
-                   anima.energy < 50 ? 'warning' : 'success',
-          size: 48,
-          showValue: true,
-          label: anima.name,
-          position: 'center-right',
-        })
+        // Info shown in sidebar, not as floating cards
+        setShowWelcome(false) // Hide welcome when user starts interacting
+        if (!showSidebar) setShowSidebar(true) // Auto-show sidebar on selection
       }
     },
-    [selectAnima, selectedAnima, worldAudio]
+    [selectAnima, selectedAnima, worldAudio, showSidebar]
+  )
+
+  // Handler per eventi cosmici (aurora, eclipse, etc.) - trigger suoni
+  const handleCosmicEvent = useCallback(
+    (eventType: string, durationSec: number) => {
+      if (eventType === 'aurora') {
+        worldAudio.playAurora(durationSec)
+      }
+      // Altri eventi cosmici possono avere suoni in futuro
+    },
+    [worldAudio]
   )
 
   // Loading state
@@ -385,9 +322,24 @@ export default function InteractivePage() {
                 layerVisibility={layerVisibility}
                 pseudo3DEnabled={true}
                 currentTick={stats?.tick || 0}
+                onCosmicEvent={handleCosmicEvent}
               />
-              {/* Cosmo UI HUD Overlay */}
-              <CosmoHUD />
+              {/* Welcome tooltip - inline, non-intrusive */}
+              {showWelcome && (
+                <div className="absolute bottom-20 right-4 z-20 max-w-xs animate-fade-in">
+                  <div className="bg-black/80 backdrop-blur-sm rounded-lg p-3 border border-white/20 shadow-lg">
+                    <button
+                      onClick={() => setShowWelcome(false)}
+                      className="absolute top-1 right-2 text-white/40 hover:text-white text-lg"
+                    >
+                      ×
+                    </button>
+                    <div className="text-sm text-white/90 pr-4">
+                      Click su un'Anima per vedere i dettagli nella sidebar.
+                    </div>
+                  </div>
+                </div>
+              )}
               <MapLegend
                 activeWeather={snapshot.weather || []}
                 layerVisibility={layerVisibility}
@@ -419,55 +371,15 @@ export default function InteractivePage() {
         </footer>
       </div>
 
-      {/* Sidebar */}
+      {/* Sidebar - simplified, single panel */}
       {showSidebar && (
-        <div className="flex w-80 flex-col border-l border-white/10">
-          {/* Panel Tabs */}
-          <div className="flex border-b border-white/10">
-            <button
-              onClick={() => setActivePanel('info')}
-              className={`flex-1 px-3 py-2 text-sm transition-colors ${
-                activePanel === 'info'
-                  ? 'bg-white/10 text-white'
-                  : 'text-white/50 hover:bg-white/5 hover:text-white'
-              }`}
-            >
-              Info
-            </button>
-            <button
-              onClick={() => setActivePanel('stimuli')}
-              className={`flex-1 px-3 py-2 text-sm transition-colors ${
-                activePanel === 'stimuli'
-                  ? 'bg-purple-500/20 text-purple-300'
-                  : 'text-white/50 hover:bg-white/5 hover:text-white'
-              }`}
-            >
-              Stimoli
-            </button>
-            <button
-              onClick={() => setActivePanel('metrics')}
-              className={`flex-1 px-3 py-2 text-sm transition-colors ${
-                activePanel === 'metrics'
-                  ? 'bg-blue-500/20 text-blue-300'
-                  : 'text-white/50 hover:bg-white/5 hover:text-white'
-              }`}
-            >
-              Metriche
-            </button>
-          </div>
-
-          {/* Panel Content */}
-          <div className="flex-1 overflow-hidden">
-            {activePanel === 'info' && (
-              <Sidebar
-                stats={stats}
-                selectedAnima={selectedAnima}
-                isConnected={isConnected}
-              />
-            )}
-            {activePanel === 'stimuli' && <StimuliPanel />}
-            {activePanel === 'metrics' && <MetricsPanel />}
-          </div>
+        <div className="flex w-72 flex-col border-l border-white/10">
+          <Sidebar
+            stats={stats}
+            selectedAnima={selectedAnima}
+            isConnected={isConnected}
+            onClose={() => setShowSidebar(false)}
+          />
 
           {/* NEAT Visualization - mostra quando un'Anima è selezionata */}
           {selectedAnima && (

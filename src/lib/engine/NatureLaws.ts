@@ -406,6 +406,46 @@ export function getEnergyModifierFromDensity(zone: ZoneType): number {
   return 1.0
 }
 
+/**
+ * Ottieni modificatore morte basato su densità popolazione.
+ * Quando la popolazione supera la carrying capacity, la morte naturale aumenta.
+ * Questo permette auto-bilanciamento senza hard cap.
+ */
+export function getDeathModifierFromDensity(zone: ZoneType): number {
+  const state = getEcosystemState()
+  const cap = state.carryingCapacities.get(zone)
+
+  if (!cap) return 1.0
+
+  // Sotto il 100%: nessun aumento di morte
+  if (cap.utilizationRate <= 1.0) {
+    return 1.0
+  }
+
+  // Oltre 100%: morte aumenta esponenzialmente
+  // 110% → 1.5x morte
+  // 120% → 2.0x morte
+  // 150% → 3.5x morte
+  const overpopulationFactor = cap.utilizationRate - 1.0
+  return 1.0 + overpopulationFactor * 5.0
+}
+
+/**
+ * Ottieni modificatore morte globale basato su popolazione totale.
+ * Usato quando non si conosce la zona specifica.
+ */
+export function getGlobalDeathModifier(totalPopulation: number, softCap: number): number {
+  if (totalPopulation <= softCap) {
+    return 1.0
+  }
+
+  // Oltre soft cap: morte aumenta gradualmente
+  const overRatio = totalPopulation / softCap
+  // 1.5x softCap → 1.5x morte
+  // 2x softCap → 2x morte
+  return Math.min(overRatio, 3.0)
+}
+
 // ============================================================================
 // COMPETIZIONE E NICCHIE ECOLOGICHE
 // ============================================================================

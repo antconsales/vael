@@ -402,19 +402,21 @@ function generateEclipseData(): EclipseData {
 }
 
 function generateAuroraData(): AuroraData {
+  // Colori più morbidi e eterei
   const colors = [
-    `hsla(${120 + Math.random() * 40}, 70%, 50%, 0.4)`,  // Verde
-    `hsla(${180 + Math.random() * 40}, 70%, 50%, 0.3)`,  // Cyan
-    `hsla(${280 + Math.random() * 40}, 70%, 50%, 0.3)`,  // Viola
+    `hsla(${140 + Math.random() * 30}, 50%, 60%, 0.25)`,  // Verde morbido
+    `hsla(${170 + Math.random() * 30}, 45%, 55%, 0.20)`,  // Cyan tenue
+    `hsla(${260 + Math.random() * 40}, 40%, 55%, 0.18)`,  // Viola delicato
   ]
 
+  // Meno onde, più morbide
   const waves: AuroraWave[] = []
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 3; i++) {
     waves.push({
-      amplitude: 0.05 + Math.random() * 0.1,
-      frequency: 2 + Math.random() * 4,
+      amplitude: 0.02 + Math.random() * 0.04,  // Amplitude ridotta
+      frequency: 0.8 + Math.random() * 1.2,    // Frequenza più bassa = onde più larghe
       phase: Math.random() * Math.PI * 2,
-      speed: 0.5 + Math.random() * 1,
+      speed: 0.2 + Math.random() * 0.4,        // Movimento più lento
       color: colors[i % colors.length],
     })
   }
@@ -423,7 +425,7 @@ function generateAuroraData(): AuroraData {
     type: 'aurora',
     colors,
     waves,
-    height: 0.2 + Math.random() * 0.15,
+    height: 0.08 + Math.random() * 0.08,  // Più in alto nel cielo (8-16% dall'alto)
   }
 }
 
@@ -617,32 +619,46 @@ function getAuroraInstructions(
   const data = event.data as AuroraData
   const instructions: RenderInstruction[] = []
 
-  // FIX: Add horizontal margins for softer edges (not full width)
-  const marginX = width * 0.15  // 15% margin on each side
+  // Margini più ampi per un effetto più elegante
+  const marginX = width * 0.2
   const auroraWidth = width - marginX * 2
 
   for (const wave of data.waves) {
     const points: Vector2D[] = []
-    // Start and end with lower points for fade effect
-    for (let i = 0; i <= auroraWidth; i += 5) {
+
+    // Usa curve più morbide con step più grandi
+    for (let i = 0; i <= auroraWidth; i += 15) {
       const x = marginX + i
-      // Fade edges: reduce amplitude near edges
-      const edgeFade = Math.min(1, Math.min(i, auroraWidth - i) / (auroraWidth * 0.2))
-      const y = height * data.height +
-        Math.sin(x * wave.frequency * 0.02 + wave.phase + time * wave.speed) *
-        height * wave.amplitude * event.intensity * edgeFade
-      points.push({ x, y })
+
+      // Fade morbido ai bordi (curva sinusoidale invece di lineare)
+      const edgeProgress = i / auroraWidth
+      const edgeFade = Math.sin(edgeProgress * Math.PI)  // 0 -> 1 -> 0 smooth
+
+      // Combina più onde per un effetto più organico
+      const wave1 = Math.sin(x * wave.frequency * 0.015 + wave.phase + time * wave.speed)
+      const wave2 = Math.sin(x * wave.frequency * 0.008 + wave.phase * 1.5 + time * wave.speed * 0.7) * 0.5
+      const combinedWave = (wave1 + wave2) / 1.5
+
+      // Aurora che scende dall'alto (y piccolo = alto)
+      const baseY = height * data.height
+      const waveY = combinedWave * height * wave.amplitude * event.intensity * edgeFade
+
+      points.push({ x, y: baseY + waveY })
     }
+
+    // Opacità molto ridotta per effetto etereo
+    const baseOpacity = parseFloat(wave.color.match(/[\d.]+\)$/)?.[0] || '0.2')
+    const finalOpacity = baseOpacity * event.intensity * 0.6
 
     instructions.push({
       type: 'path',
       data: {
         points,
-        color: wave.color.replace('0.4', String(0.3 * event.intensity * 0.7)),  // Reduced opacity
+        color: wave.color.replace(/[\d.]+\)$/, `${finalOpacity})`),
         fill: true,
         closePath: true,
-        bottomY: 0,
-        useGradient: true,  // Signal to use vertical gradient
+        bottomY: 0,  // Riempie verso l'alto (y=0)
+        useGradient: true,
       },
     })
   }

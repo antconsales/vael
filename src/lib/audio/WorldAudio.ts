@@ -553,8 +553,8 @@ export class WorldAudio {
 
     // Fade in lento (2 sec), hold, fade out lento (3 sec)
     gain.gain.setValueAtTime(0, now)
-    gain.gain.linearRampToValueAtTime(0.04, now + 2) // Molto soft
-    gain.gain.setValueAtTime(0.04, now + 3)
+    gain.gain.linearRampToValueAtTime(0.15, now + 2) // Increased from 0.04 for audibility
+    gain.gain.setValueAtTime(0.15, now + 3)
     gain.gain.exponentialRampToValueAtTime(0.001, now + 6)
 
     osc.connect(gain)
@@ -578,8 +578,8 @@ export class WorldAudio {
     osc.frequency.setValueAtTime(80, now)
     osc.frequency.exponentialRampToValueAtTime(40, now + 4)
 
-    // Volume molto basso, fade out lungo
-    gain.gain.setValueAtTime(0.03, now)
+    // Volume increased for audibility
+    gain.gain.setValueAtTime(0.12, now)
     gain.gain.exponentialRampToValueAtTime(0.001, now + 5)
 
     osc.connect(gain)
@@ -603,9 +603,9 @@ export class WorldAudio {
     // Frequenza media-bassa con leggera variazione
     osc.frequency.value = 220 + Math.random() * 40
 
-    // Fade in molto lento, volume bassissimo
+    // Fade in lento, volume increased for audibility
     gain.gain.setValueAtTime(0, now)
-    gain.gain.linearRampToValueAtTime(0.02, now + 0.5) // Soft, 0.5s fade
+    gain.gain.linearRampToValueAtTime(0.1, now + 0.5) // Increased from 0.02
     gain.gain.exponentialRampToValueAtTime(0.001, now + 2)
 
     osc.connect(gain)
@@ -632,11 +632,11 @@ export class WorldAudio {
       const baseFreq = 55 * harmonic
       osc.frequency.value = baseFreq
 
-      // Staggered fade in per effetto corale
+      // Staggered fade in per effetto corale - increased volume for audibility
       const startDelay = i * 0.8
       gain.gain.setValueAtTime(0, now + startDelay)
-      gain.gain.linearRampToValueAtTime(0.03 / harmonic, now + startDelay + 2)
-      gain.gain.setValueAtTime(0.03 / harmonic, now + startDelay + 4)
+      gain.gain.linearRampToValueAtTime(0.12 / harmonic, now + startDelay + 2)
+      gain.gain.setValueAtTime(0.12 / harmonic, now + startDelay + 4)
       gain.gain.exponentialRampToValueAtTime(0.001, now + startDelay + 8)
 
       osc.connect(gain)
@@ -645,6 +645,102 @@ export class WorldAudio {
       osc.start(now + startDelay)
       osc.stop(now + startDelay + 9)
     })
+  }
+
+  /**
+   * Aurora boreale - suono etereo e scintillante
+   * Come il vento solare che accarezza l'atmosfera
+   */
+  playAurora(duration: number = 10) {
+    if (!this.ctx || !this.layers) return
+
+    const now = this.ctx.currentTime
+
+    // Layer 1: Drone etereo di base (frequenze alte, molto soft)
+    const droneOsc = this.ctx.createOscillator()
+    const droneGain = this.ctx.createGain()
+    const droneFilter = this.ctx.createBiquadFilter()
+
+    droneOsc.type = 'sine'
+    droneOsc.frequency.value = 880  // La5 - alto ed etereo
+
+    droneFilter.type = 'lowpass'
+    droneFilter.frequency.value = 2000
+    droneFilter.Q.value = 2
+
+    // Fade in molto lento, sustain, fade out
+    droneGain.gain.setValueAtTime(0, now)
+    droneGain.gain.linearRampToValueAtTime(0.06, now + duration * 0.2)
+    droneGain.gain.setValueAtTime(0.06, now + duration * 0.7)
+    droneGain.gain.exponentialRampToValueAtTime(0.001, now + duration)
+
+    droneOsc.connect(droneFilter)
+    droneFilter.connect(droneGain)
+    droneGain.connect(this.layers.events)
+
+    droneOsc.start(now)
+    droneOsc.stop(now + duration + 1)
+
+    // Layer 2: Shimmer armonico (5a e 8va sopra)
+    const shimmerFreqs = [880 * 1.5, 880 * 2, 880 * 2.5]  // 5a, ottava, 10a
+    shimmerFreqs.forEach((freq, i) => {
+      const osc = this.ctx!.createOscillator()
+      const gain = this.ctx!.createGain()
+      const lfo = this.ctx!.createOscillator()
+      const lfoGain = this.ctx!.createGain()
+
+      osc.type = 'sine'
+      osc.frequency.value = freq
+
+      // LFO per tremolo lento
+      lfo.type = 'sine'
+      lfo.frequency.value = 0.3 + i * 0.15  // Frequenze diverse per movimento
+      lfoGain.gain.value = 0.02
+
+      lfo.connect(lfoGain)
+      lfoGain.connect(gain.gain)
+
+      // Volume molto basso, sfasato
+      const startDelay = i * 0.5
+      gain.gain.setValueAtTime(0, now + startDelay)
+      gain.gain.linearRampToValueAtTime(0.03 / (i + 1), now + startDelay + duration * 0.3)
+      gain.gain.setValueAtTime(0.03 / (i + 1), now + startDelay + duration * 0.6)
+      gain.gain.exponentialRampToValueAtTime(0.001, now + duration)
+
+      osc.connect(gain)
+      gain.connect(this.layers!.events)
+
+      lfo.start(now + startDelay)
+      osc.start(now + startDelay)
+      osc.stop(now + duration + 1)
+      lfo.stop(now + duration + 1)
+    })
+
+    // Layer 3: Wind-like noise molto filtrato
+    if (this.noiseBuffer) {
+      const noise = this.ctx.createBufferSource()
+      const noiseGain = this.ctx.createGain()
+      const noiseFilter = this.ctx.createBiquadFilter()
+
+      noise.buffer = this.noiseBuffer
+      noise.loop = true
+
+      noiseFilter.type = 'bandpass'
+      noiseFilter.frequency.value = 3000
+      noiseFilter.Q.value = 5
+
+      noiseGain.gain.setValueAtTime(0, now)
+      noiseGain.gain.linearRampToValueAtTime(0.015, now + duration * 0.3)
+      noiseGain.gain.setValueAtTime(0.015, now + duration * 0.6)
+      noiseGain.gain.exponentialRampToValueAtTime(0.001, now + duration)
+
+      noise.connect(noiseFilter)
+      noiseFilter.connect(noiseGain)
+      noiseGain.connect(this.layers.events)
+
+      noise.start(now)
+      noise.stop(now + duration + 1)
+    }
   }
 
   // ============================================================================

@@ -63,9 +63,10 @@ export class CameraDirectorAI {
   private shotStartTick = 0
   private requestInProgress = false
 
-  // Rate limiting - Conservative to avoid quota issues
+  // Rate limiting - Balance between responsiveness and quota
   private lastRequestTime = 0
-  private minRequestInterval = 8000 // Minimum 8 seconds between requests (was 3)
+  private minRequestInterval = 5000 // Minimum 5 seconds between requests
+  private maxConsecutiveErrors = 3 // Cap error backoff
   private consecutiveErrors = 0
   private rateLimitedUntil = 0 // Timestamp when rate limit expires
 
@@ -125,8 +126,9 @@ export class CameraDirectorAI {
     }
 
     // Rate limit: don't call too frequently
-    // Increase interval after errors
-    const effectiveInterval = this.minRequestInterval * (1 + this.consecutiveErrors)
+    // Increase interval after errors, but cap the backoff
+    const cappedErrors = Math.min(this.consecutiveErrors, this.maxConsecutiveErrors)
+    const effectiveInterval = this.minRequestInterval * (1 + cappedErrors * 0.5)
     if (now - this.lastRequestTime < effectiveInterval) {
       return this.currentShot
     }
@@ -328,15 +330,18 @@ JSON:`
 
   /**
    * Generate a fallback shot using rules (no LLM).
+   * ENHANCED: More dynamic with better variety and tracking
    */
   private generateFallbackShot(context: LLMWorldContext, currentTick: number): CameraShot {
     const worldWidth = 80
     const worldHeight = 60
 
-    // Cycle through shot types
-    const shotTypes: ShotType[] = ['panoramic', 'aerial', 'sweeping', 'wander', 'group']
+    // Cycle through shot types with randomness
+    const shotTypes: ShotType[] = ['panoramic', 'aerial', 'sweeping', 'wander', 'tracking', 'group']
     const currentTypeIndex = shotTypes.indexOf(this.currentShot?.type || 'panoramic')
-    const nextType = shotTypes[(currentTypeIndex + 1) % shotTypes.length]
+    // Add some randomness to prevent predictable patterns
+    const randomOffset = Math.random() > 0.7 ? 2 : 1
+    const nextType = shotTypes[(currentTypeIndex + randomOffset) % shotTypes.length]
 
     // Base shot on world state
     let targetX = worldWidth / 2
@@ -344,41 +349,93 @@ JSON:`
     let zoom = 0.5
     let tilt = 25
     let orbit = 0
+    let reason = `Fallback: ${context.currentMood.dominant} mood`
+
+    // Time-based variation for continuous movement
+    const timePhase = currentTick * 0.0001
 
     switch (nextType) {
       case 'panoramic':
-        zoom = 0.35
-        tilt = 35 + Math.sin(currentTick * 0.001) * 5
-        orbit = Math.sin(currentTick * 0.0008) * 15
+        zoom = 0.35 + Math.sin(timePhase * 3) * 0.05
+        tilt = 30 + Math.sin(timePhase * 7) * 10
+        orbit = Math.sin(timePhase * 5) * 20
+        reason = 'Panoramic view of the world'
         break
+
       case 'aerial':
-        zoom = 0.3
-        tilt = 45
-        orbit = 0
+        targetX = worldWidth / 2 + Math.sin(timePhase * 4) * 15
+        targetY = worldHeight / 2 + Math.cos(timePhase * 3) * 10
+        zoom = 0.28
+        tilt = 50 + Math.sin(timePhase * 2) * 5
+        orbit = Math.sin(timePhase * 6) * 10
+        reason = 'Bird\'s eye view'
         break
+
       case 'sweeping':
+        targetX = worldWidth / 2 + Math.sin(timePhase * 2) * 25
+        targetY = worldHeight / 2 + Math.cos(timePhase * 1.5) * 15
         zoom = 0.4
-        tilt = 20
-        orbit = Math.sin(currentTick * 0.0005) * 20
+        tilt = 15 + Math.sin(timePhase * 4) * 10
+        orbit = Math.sin(timePhase * 3) * 25
+        reason = 'Cinematic sweep'
         break
+
       case 'wander':
-        targetX = worldWidth / 2 + Math.sin(currentTick * 0.0003) * 20
-        targetY = worldHeight / 2 + Math.cos(currentTick * 0.0004) * 15
-        zoom = 0.45
-        tilt = 15
-        orbit = Math.sin(currentTick * 0.0006) * 10
+        targetX = worldWidth / 2 + Math.sin(timePhase * 1.5) * 30
+        targetY = worldHeight / 2 + Math.cos(timePhase * 2) * 20
+        zoom = 0.5 + Math.sin(timePhase * 5) * 0.1
+        tilt = 20 + Math.sin(timePhase * 3) * 8
+        orbit = Math.sin(timePhase * 4) * 15
+        reason = 'Exploring the world'
         break
-      case 'group':
+
+      case 'tracking':
+        // Track an interesting Anima if available
         if (context.protagonists.length > 0) {
-          const pos = this.estimatePositionFromZone(context.protagonists[0].zone, worldWidth, worldHeight)
+          const protagonist = context.protagonists[0]
+          const pos = this.estimatePositionFromZone(protagonist.zone, worldWidth, worldHeight)
           targetX = pos.x
           targetY = pos.y
+          zoom = 0.7
+          tilt = 10 + Math.sin(timePhase * 6) * 5
+          orbit = Math.sin(timePhase * 4) * 12
+          reason = `Following ${protagonist.name}`
+        } else {
+          // Fallback to center
+          zoom = 0.5
+          tilt = 20
+          orbit = Math.sin(timePhase * 5) * 15
+          reason = 'Searching for subjects'
         }
-        zoom = 0.6
-        tilt = 10
-        orbit = 5
+        break
+
+      case 'group':
+        if (context.protagonists.length > 0) {
+          // Average position of protagonists
+          let sumX = 0, sumY = 0
+          for (const p of context.protagonists.slice(0, 3)) {
+            const pos = this.estimatePositionFromZone(p.zone, worldWidth, worldHeight)
+            sumX += pos.x
+            sumY += pos.y
+          }
+          const count = Math.min(context.protagonists.length, 3)
+          targetX = sumX / count
+          targetY = sumY / count
+          zoom = 0.55
+          tilt = 15 + Math.sin(timePhase * 4) * 5
+          orbit = Math.sin(timePhase * 3) * 10
+          reason = 'Observing a group'
+        } else {
+          zoom = 0.5
+          tilt = 25
+          orbit = 0
+          reason = 'Group overview'
+        }
         break
     }
+
+    // Shorter durations for more dynamic feel
+    const baseDuration = 350 + Math.random() * 150
 
     return {
       type: nextType,
@@ -386,8 +443,8 @@ JSON:`
       zoom,
       tilt,
       orbit,
-      duration: 500 + Math.random() * 200,
-      reason: `Fallback: ${context.currentMood.dominant} mood`
+      duration: baseDuration,
+      reason
     }
   }
 }

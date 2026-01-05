@@ -96,8 +96,15 @@ const MAX_DWELL_TIME = 500 // Massimo tempo su un target
 // ============================================================================
 
 export function createCameraState(world: World): CameraState {
+  // Use dynamic bounds for infinite world support
+  const bounds = world.bounds || { minX: 0, minY: 0, maxX: world.width, maxY: world.height }
+  const centerX = (bounds.minX + bounds.maxX) / 2
+  const centerY = (bounds.minY + bounds.maxY) / 2
+  const worldWidth = bounds.maxX - bounds.minX
+  const worldHeight = bounds.maxY - bounds.minY
+
   return {
-    center: { x: world.width / 2, y: world.height / 2 },
+    center: { x: centerX, y: centerY },
     zoom: 1,
     level: 'macro',
     targetId: null,
@@ -106,8 +113,8 @@ export function createCameraState(world: World): CameraState {
       type: 'overview',
       priority: 1,
       description: 'Vista generale del mondo',
-      position: { x: world.width / 2, y: world.height / 2 },
-      radius: Math.max(world.width, world.height),
+      position: { x: centerX, y: centerY },
+      radius: Math.max(worldWidth, worldHeight),
       expiresAt: Infinity,
     },
     dwellTime: 0,
@@ -155,12 +162,19 @@ export function updateCamera(
 
   // Se nessun interesse particolare, torna a overview occasionalmente
   if (!newTarget && interests.length === 0 && dwellTime > MAX_DWELL_TIME / 2) {
+    // Use dynamic bounds for infinite world
+    const bounds = world.bounds || { minX: 0, minY: 0, maxX: world.width, maxY: world.height }
+    const centerX = (bounds.minX + bounds.maxX) / 2
+    const centerY = (bounds.minY + bounds.maxY) / 2
+    const worldWidth = bounds.maxX - bounds.minX
+    const worldHeight = bounds.maxY - bounds.minY
+
     newInterest = {
       type: 'overview',
       priority: 1,
       description: 'Panoramica del mondo',
-      position: { x: world.width / 2, y: world.height / 2 },
-      radius: Math.max(world.width, world.height),
+      position: { x: centerX, y: centerY },
+      radius: Math.max(worldWidth, worldHeight),
       expiresAt: currentTick + 200,
     }
     newTarget = {

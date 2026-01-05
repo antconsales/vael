@@ -77,106 +77,233 @@ export default function Sidebar({
   isConnected,
   onClose,
 }: SidebarProps) {
-  const [activeTab, setActiveTab] = useState<'world' | 'anima' | 'mind' | 'talk' | 'emergent' | 'actions'>('world')
+  // Simplified to 2 main tabs + expandable advanced section
+  const [activeTab, setActiveTab] = useState<'info' | 'interact'>('info')
+  const [showAdvanced, setShowAdvanced] = useState(false)
+  const [advancedTab, setAdvancedTab] = useState<'mind' | 'culture'>('mind')
   const actions = useVaelActions()
 
   return (
     <div className="flex h-full flex-col bg-black/80 backdrop-blur-sm">
-      {/* Header */}
-      <div className="border-b border-white/10 p-4">
+      {/* Header - simplified */}
+      <div className="border-b border-white/10 p-3">
         <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-white">VAEL</h2>
           <div className="flex items-center gap-2">
+            <h2 className="text-base font-medium text-white">VAEL</h2>
             <span
-              className={`h-2 w-2 rounded-full ${
+              className={`h-1.5 w-1.5 rounded-full ${
                 isConnected ? 'bg-green-500' : 'bg-red-500'
               }`}
             />
-            <span className="text-xs text-white/50">
-              {isConnected ? 'Live' : 'Disconnected'}
-            </span>
           </div>
+          {onClose && (
+            <button onClick={onClose} className="text-white/40 hover:text-white text-lg">×</button>
+          )}
         </div>
       </div>
 
-      {/* Tabs */}
+      {/* Main Tabs - only 2 */}
       <div className="flex border-b border-white/10">
         <button
-          onClick={() => setActiveTab('world')}
-          className={`flex-1 px-2 py-2 text-xs ${
-            activeTab === 'world'
-              ? 'border-b-2 border-white text-white'
+          onClick={() => setActiveTab('info')}
+          className={`flex-1 px-3 py-2 text-sm transition-colors ${
+            activeTab === 'info'
+              ? 'bg-white/10 text-white'
               : 'text-white/50 hover:text-white/80'
           }`}
         >
-          Mondo
+          Info
         </button>
         <button
-          onClick={() => setActiveTab('anima')}
-          className={`flex-1 px-2 py-2 text-xs ${
-            activeTab === 'anima'
-              ? 'border-b-2 border-white text-white'
+          onClick={() => setActiveTab('interact')}
+          className={`flex-1 px-3 py-2 text-sm transition-colors ${
+            activeTab === 'interact'
+              ? 'bg-purple-500/20 text-purple-300'
               : 'text-white/50 hover:text-white/80'
           }`}
         >
-          Anima
-        </button>
-        <button
-          onClick={() => setActiveTab('mind')}
-          className={`flex-1 px-2 py-2 text-xs ${
-            activeTab === 'mind'
-              ? 'border-b-2 border-purple-400 text-purple-300'
-              : 'text-white/50 hover:text-white/80'
-          }`}
-        >
-          Mente
-        </button>
-        <button
-          onClick={() => setActiveTab('talk')}
-          className={`flex-1 px-2 py-2 text-xs ${
-            activeTab === 'talk'
-              ? 'border-b-2 border-blue-400 text-blue-300'
-              : 'text-white/50 hover:text-white/80'
-          }`}
-        >
-          Parla
-        </button>
-        <button
-          onClick={() => setActiveTab('emergent')}
-          className={`flex-1 px-2 py-2 text-xs ${
-            activeTab === 'emergent'
-              ? 'border-b-2 border-amber-400 text-amber-300'
-              : 'text-white/50 hover:text-white/80'
-          }`}
-        >
-          Cultura
-        </button>
-        <button
-          onClick={() => setActiveTab('actions')}
-          className={`flex-1 px-2 py-2 text-xs ${
-            activeTab === 'actions'
-              ? 'border-b-2 border-white text-white'
-              : 'text-white/50 hover:text-white/80'
-          }`}
-        >
-          Azioni
+          Interagisci
         </button>
       </div>
 
       {/* Content */}
-      <div className="flex-1 overflow-y-auto p-4">
-        {activeTab === 'world' && <WorldTab stats={stats} />}
-        {activeTab === 'anima' && <AnimaTab anima={selectedAnima} actions={actions} />}
-        {activeTab === 'mind' && <MindTab anima={selectedAnima} />}
-        {activeTab === 'talk' && (
-          <CommunicatePanel
-            animaId={selectedAnima?.id ?? null}
-            animaName={selectedAnima?.name ?? null}
-          />
+      <div className="flex-1 overflow-y-auto">
+        {activeTab === 'info' && (
+          <div className="p-3 space-y-3">
+            {/* World info - always visible */}
+            <WorldTabCompact stats={stats} />
+
+            {/* Anima info - if selected */}
+            {selectedAnima && (
+              <>
+                <div className="border-t border-white/10 pt-3">
+                  <AnimaTabCompact anima={selectedAnima} actions={actions} />
+                </div>
+              </>
+            )}
+          </div>
         )}
-        {activeTab === 'emergent' && <EmergentPanel isVisible={activeTab === 'emergent'} />}
-        {activeTab === 'actions' && <ActionsTab actions={actions} />}
+
+        {activeTab === 'interact' && (
+          <div className="p-3 space-y-3">
+            {/* Talk with Anima */}
+            {selectedAnima ? (
+              <CommunicatePanel
+                animaId={selectedAnima.id}
+                animaName={selectedAnima.name}
+              />
+            ) : (
+              <div className="text-center py-6 text-white/40 text-sm">
+                Seleziona un'Anima per comunicare
+              </div>
+            )}
+
+            {/* Quick actions */}
+            <div className="border-t border-white/10 pt-3">
+              <ActionsTabCompact actions={actions} />
+            </div>
+          </div>
+        )}
       </div>
+
+      {/* Advanced section - collapsed by default */}
+      <div className="border-t border-white/10">
+        <button
+          onClick={() => setShowAdvanced(!showAdvanced)}
+          className="w-full px-3 py-2 text-xs text-white/40 hover:text-white/60 flex items-center justify-between"
+        >
+          <span>Avanzato</span>
+          <span className={`transition-transform ${showAdvanced ? 'rotate-180' : ''}`}>▼</span>
+        </button>
+
+        {showAdvanced && (
+          <div className="border-t border-white/5">
+            {/* Advanced tabs */}
+            <div className="flex text-xs">
+              <button
+                onClick={() => setAdvancedTab('mind')}
+                className={`flex-1 px-2 py-1.5 ${advancedTab === 'mind' ? 'bg-purple-500/20 text-purple-300' : 'text-white/40'}`}
+              >
+                Mente
+              </button>
+              <button
+                onClick={() => setAdvancedTab('culture')}
+                className={`flex-1 px-2 py-1.5 ${advancedTab === 'culture' ? 'bg-amber-500/20 text-amber-300' : 'text-white/40'}`}
+              >
+                Cultura
+              </button>
+            </div>
+            <div className="p-3 max-h-48 overflow-y-auto">
+              {advancedTab === 'mind' && <MindTab anima={selectedAnima} />}
+              {advancedTab === 'culture' && <EmergentPanel isVisible={true} />}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+// Compact world info
+function WorldTabCompact({ stats }: { stats: SimulationStats | null }) {
+  if (!stats) return <div className="text-white/50 text-sm">Caricamento...</div>
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between">
+        <span className="text-lg font-medium text-white">{stats.eraName}</span>
+        <span className="text-xs text-white/40">Era {stats.era}</span>
+      </div>
+      <div className="grid grid-cols-2 gap-2 text-xs">
+        <div className="rounded bg-white/5 px-2 py-1.5">
+          <div className="text-white/40">Ciclo</div>
+          <div className="text-white">{CYCLE_NAMES[stats.cycle as keyof typeof CYCLE_NAMES] || stats.cycle}</div>
+        </div>
+        <div className="rounded bg-white/5 px-2 py-1.5">
+          <div className="text-white/40">Stagione</div>
+          <div className="text-white">{SEASON_NAMES[stats.season as keyof typeof SEASON_NAMES] || stats.season}</div>
+        </div>
+      </div>
+      <div className="grid grid-cols-3 gap-1 text-xs text-center">
+        <div className="rounded bg-white/5 p-1.5">
+          <div className="text-white/40">Pop</div>
+          <div className="text-white font-medium">{stats.population}</div>
+        </div>
+        <div className="rounded bg-white/5 p-1.5">
+          <div className="text-white/40">Gen</div>
+          <div className="text-white font-medium">{stats.maxGeneration}</div>
+        </div>
+        <div className="rounded bg-white/5 p-1.5">
+          <div className="text-white/40">Energia</div>
+          <div className="text-white font-medium">{stats.averageEnergy.toFixed(0)}%</div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// Compact anima info
+function AnimaTabCompact({ anima, actions }: { anima: AnimaSnapshot, actions: ReturnType<typeof useVaelActions> }) {
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center gap-2">
+        <div
+          className="h-6 w-6 rounded-full"
+          style={{ backgroundColor: `hsl(${anima.hue}, 70%, 50%)` }}
+        />
+        <div>
+          <div className="text-sm font-medium text-white">{anima.name}</div>
+          <div className="text-xs text-white/40">Gen {anima.generation} · {STATE_NAMES[anima.state] || anima.state}</div>
+        </div>
+      </div>
+      <div className="flex items-center gap-2">
+        <div className="flex-1 h-1.5 rounded-full bg-white/10 overflow-hidden">
+          <div
+            className="h-full transition-all"
+            style={{
+              width: `${anima.energy}%`,
+              backgroundColor: anima.energy > 50 ? '#22c55e' : anima.energy > 20 ? '#eab308' : '#ef4444',
+            }}
+          />
+        </div>
+        <span className="text-xs text-white/50">{anima.energy.toFixed(0)}%</span>
+      </div>
+      <button
+        onClick={() => actions.observeAnima(anima.id)}
+        disabled={actions.isSubmitting}
+        className="w-full rounded bg-blue-600/60 px-3 py-1.5 text-xs text-white hover:bg-blue-500 disabled:opacity-50"
+      >
+        👁️ Osserva
+      </button>
+    </div>
+  )
+}
+
+// Compact actions
+function ActionsTabCompact({ actions }: { actions: ReturnType<typeof useVaelActions> }) {
+  return (
+    <div className="flex gap-2">
+      <button
+        onClick={() => actions.spawnAnima()}
+        disabled={actions.isSubmitting}
+        className="flex-1 rounded bg-green-600/60 px-2 py-1.5 text-xs text-white hover:bg-green-500 disabled:opacity-50"
+      >
+        🌟 Crea
+      </button>
+      <button
+        onClick={() => actions.giftEnergy('nexus', 10)}
+        disabled={actions.isSubmitting}
+        className="flex-1 rounded bg-amber-600/60 px-2 py-1.5 text-xs text-white hover:bg-amber-500 disabled:opacity-50"
+      >
+        ✨ Dona
+      </button>
+      <button
+        onClick={() => actions.sendStimulus(Array.from({ length: 8 }, () => Math.floor(Math.random() * 256)))}
+        disabled={actions.isSubmitting}
+        className="flex-1 rounded bg-purple-600/60 px-2 py-1.5 text-xs text-white hover:bg-purple-500 disabled:opacity-50"
+      >
+        💫 Stimolo
+      </button>
     </div>
   )
 }

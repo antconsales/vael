@@ -284,13 +284,16 @@ export function useVael() {
   }, [])
 
   // Effect per connessione iniziale
+  // IMPORTANTE: dependency array vuoto per evitare loop infinito di riconnessione
+  // connect e disconnect usano refs quindi non serve metterli nelle dipendenze
   useEffect(() => {
     connect()
 
     return () => {
       disconnect()
     }
-  }, [connect, disconnect])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   return {
     ...state,

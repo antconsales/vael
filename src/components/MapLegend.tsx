@@ -96,187 +96,244 @@ export default function MapLegend({
   onLayerToggle,
   compact = false,
 }: MapLegendProps) {
-  const [isExpanded, setIsExpanded] = useState(!compact)
+  const [isExpanded, setIsExpanded] = useState(false) // Start collapsed for cleaner UI
 
   // Filtra meteo attivo (escludi clear)
   const significantWeather = activeWeather.filter(w => w.type !== 'clear')
 
+  // Compact icon bar (default view)
+  if (!isExpanded) {
+    return (
+      <div className="absolute bottom-4 left-4 z-10">
+        <div className="flex items-center gap-1 rounded-lg bg-black/70 backdrop-blur-sm p-1.5">
+          {/* Expand button */}
+          <button
+            onClick={() => setIsExpanded(true)}
+            className="p-1.5 rounded hover:bg-white/10 transition-colors"
+            title="Espandi legenda"
+          >
+            <LegendIcon />
+          </button>
+
+          <div className="w-px h-5 bg-white/20 mx-1" />
+
+          {/* Quick toggles - icon only */}
+          <IconToggle
+            active={layerVisibility.animae}
+            onClick={() => onLayerToggle('animae')}
+            title="Animae"
+            color="white"
+          >
+            <AnimaIcon />
+          </IconToggle>
+
+          <IconToggle
+            active={layerVisibility.resourcesOrganic || layerVisibility.resourcesInorganic || layerVisibility.resourcesAlien}
+            onClick={() => {
+              // Toggle all resources together
+              const anyActive = layerVisibility.resourcesOrganic || layerVisibility.resourcesInorganic || layerVisibility.resourcesAlien
+              if (anyActive) {
+                if (layerVisibility.resourcesOrganic) onLayerToggle('resourcesOrganic')
+                if (layerVisibility.resourcesInorganic) onLayerToggle('resourcesInorganic')
+                if (layerVisibility.resourcesAlien) onLayerToggle('resourcesAlien')
+              } else {
+                if (!layerVisibility.resourcesOrganic) onLayerToggle('resourcesOrganic')
+                if (!layerVisibility.resourcesInorganic) onLayerToggle('resourcesInorganic')
+                if (!layerVisibility.resourcesAlien) onLayerToggle('resourcesAlien')
+              }
+            }}
+            title="Risorse"
+            color="green"
+          >
+            <span className="text-sm">◆</span>
+          </IconToggle>
+
+          <IconToggle
+            active={layerVisibility.weather}
+            onClick={() => onLayerToggle('weather')}
+            title={significantWeather.length > 0 ? `Meteo (${significantWeather.length})` : 'Meteo'}
+            color="cyan"
+            badge={significantWeather.length > 0 ? significantWeather.length : undefined}
+          >
+            <WeatherIcon />
+          </IconToggle>
+
+          <IconToggle
+            active={layerVisibility.narrative}
+            onClick={() => onLayerToggle('narrative')}
+            title="Narrativa"
+            color="emerald"
+          >
+            <NarrativeIcon />
+          </IconToggle>
+        </div>
+      </div>
+    )
+  }
+
+  // Expanded panel
   return (
     <div className="absolute bottom-4 left-4 z-10">
-      {/* Toggle Button */}
-      <button
-        onClick={() => setIsExpanded(!isExpanded)}
-        className="mb-2 flex items-center gap-2 rounded-lg bg-black/80 px-3 py-2 text-sm text-white/80 backdrop-blur-sm transition-colors hover:bg-black/90 hover:text-white"
-      >
-        <LegendIcon />
-        <span>Legenda</span>
-        <span className={`transition-transform ${isExpanded ? 'rotate-180' : ''}`}>▼</span>
-      </button>
-
-      {/* Legend Panel */}
-      {isExpanded && (
-        <div className="rounded-lg border border-white/10 bg-black/90 p-4 backdrop-blur-sm">
-          {/* Title */}
-          <h3 className="mb-3 text-sm font-semibold text-white">Elementi del Mondo</h3>
-
-          {/* Animae */}
-          <LegendItem
-            icon={<AnimaIcon />}
-            label="Animae"
-            description="Entità viventi"
-            color="text-white"
-            isActive={layerVisibility.animae}
-            onToggle={() => onLayerToggle('animae')}
-          />
-
-          {/* Divider */}
-          <div className="my-3 border-t border-white/10" />
-
-          {/* Resources Section */}
-          <div className="mb-2 text-xs font-medium text-white/50">RISORSE</div>
-
-          {/* Organic */}
-          <LegendItem
-            icon={<span className="text-lg">{RESOURCE_CATEGORIES.organic.icon}</span>}
-            label={RESOURCE_CATEGORIES.organic.label}
-            description={RESOURCE_CATEGORIES.organic.description}
-            color="text-green-400"
-            colorDot="bg-green-500"
-            isActive={layerVisibility.resourcesOrganic}
-            onToggle={() => onLayerToggle('resourcesOrganic')}
-          />
-
-          {/* Inorganic */}
-          <LegendItem
-            icon={<span className="text-lg">{RESOURCE_CATEGORIES.inorganic.icon}</span>}
-            label={RESOURCE_CATEGORIES.inorganic.label}
-            description={RESOURCE_CATEGORIES.inorganic.description}
-            color="text-blue-400"
-            colorDot="bg-blue-500"
-            isActive={layerVisibility.resourcesInorganic}
-            onToggle={() => onLayerToggle('resourcesInorganic')}
-          />
-
-          {/* Alien */}
-          <LegendItem
-            icon={<span className="text-lg">{RESOURCE_CATEGORIES.alien.icon}</span>}
-            label={RESOURCE_CATEGORIES.alien.label}
-            description={RESOURCE_CATEGORIES.alien.description}
-            color="text-purple-400"
-            colorDot="bg-purple-500"
-            isActive={layerVisibility.resourcesAlien}
-            onToggle={() => onLayerToggle('resourcesAlien')}
-          />
-
-          {/* Divider */}
-          <div className="my-3 border-t border-white/10" />
-
-          {/* Weather Section */}
-          <div className="mb-2 text-xs font-medium text-white/50">METEO</div>
-
-          <LegendItem
-            icon={<WeatherIcon />}
-            label="Effetti Meteo"
-            description={
-              significantWeather.length > 0
-                ? significantWeather.map(w => WEATHER_INFO[w.type]?.label || w.type).join(', ')
-                : 'Nessun evento attivo'
-            }
-            color={significantWeather.length > 0 ? 'text-cyan-400' : 'text-white/50'}
-            isActive={layerVisibility.weather}
-            onToggle={() => onLayerToggle('weather')}
-            badge={significantWeather.length > 0 ? significantWeather.length : undefined}
-          />
-
-          {/* Active Weather Details */}
-          {significantWeather.length > 0 && layerVisibility.weather && (
-            <div className="mt-2 space-y-1 pl-6">
-              {significantWeather.slice(0, 3).map((w, i) => {
-                const info = WEATHER_INFO[w.type]
-                return (
-                  <div key={i} className={`flex items-center gap-2 text-xs ${info?.color || 'text-white/50'}`}>
-                    <span>{info?.icon || '?'}</span>
-                    <span>{info?.label || w.type}</span>
-                    <span className="text-white/30">({(w.intensity * 100).toFixed(0)}%)</span>
-                  </div>
-                )
-              })}
-              {significantWeather.length > 3 && (
-                <div className="text-xs text-white/30">
-                  +{significantWeather.length - 3} altri eventi
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Divider */}
-          <div className="my-3 border-t border-white/10" />
-
-          {/* Advanced Layers Section (PR #6) */}
-          <div className="mb-2 text-xs font-medium text-white/50">AVANZATO</div>
-
-          {/* Cognition Layer */}
-          <LegendItem
-            icon={<CognitionIcon />}
-            label="Cognizione"
-            description="Connessioni neurali, range interazione"
-            color="text-amber-400"
-            colorDot="bg-amber-500"
-            isActive={layerVisibility.cognition}
-            onToggle={() => onLayerToggle('cognition')}
-          />
-
-          {/* Culture Layer */}
-          <LegendItem
-            icon={<CultureIcon />}
-            label="Cultura"
-            description="Glifi, rituali, tradizioni"
-            color="text-rose-400"
-            colorDot="bg-rose-500"
-            isActive={layerVisibility.culture}
-            onToggle={() => onLayerToggle('culture')}
-          />
-
-          {/* Narrative Layer */}
-          <LegendItem
-            icon={<NarrativeIcon />}
-            label="Narrativa"
-            description="Eventi significativi, marcatori storia"
-            color="text-emerald-400"
-            colorDot="bg-emerald-500"
-            isActive={layerVisibility.narrative}
-            onToggle={() => onLayerToggle('narrative')}
-          />
-
-          {/* Toggle All */}
-          <div className="mt-4 flex gap-2">
-            <button
-              onClick={() => {
-                const allVisible = Object.values(layerVisibility).every(v => v)
-                const keys: (keyof LayerVisibility)[] = [
-                  'animae',
-                  'resourcesOrganic',
-                  'resourcesInorganic',
-                  'resourcesAlien',
-                  'weather',
-                  'cognition',
-                  'culture',
-                  'narrative',
-                ]
-                keys.forEach(k => {
-                  if (allVisible ? layerVisibility[k] : !layerVisibility[k]) {
-                    onLayerToggle(k)
-                  }
-                })
-              }}
-              className="flex-1 rounded bg-white/10 px-2 py-1 text-xs text-white/70 transition-colors hover:bg-white/20 hover:text-white"
-            >
-              {Object.values(layerVisibility).every(v => v) ? 'Nascondi Tutti' : 'Mostra Tutti'}
-            </button>
-          </div>
+      <div className="rounded-lg border border-white/10 bg-black/90 p-3 backdrop-blur-sm max-w-[280px]">
+        {/* Header with collapse button */}
+        <div className="flex items-center justify-between mb-2">
+          <span className="text-xs font-medium text-white/70">Layer</span>
+          <button
+            onClick={() => setIsExpanded(false)}
+            className="text-white/50 hover:text-white text-lg leading-none"
+          >
+            ×
+          </button>
         </div>
-      )}
+
+        {/* Compact layer grid */}
+        <div className="grid grid-cols-2 gap-1.5">
+          <CompactToggle
+            label="Animae"
+            active={layerVisibility.animae}
+            onClick={() => onLayerToggle('animae')}
+            color="white"
+          />
+          <CompactToggle
+            label="Organico"
+            active={layerVisibility.resourcesOrganic}
+            onClick={() => onLayerToggle('resourcesOrganic')}
+            color="green"
+          />
+          <CompactToggle
+            label="Minerali"
+            active={layerVisibility.resourcesInorganic}
+            onClick={() => onLayerToggle('resourcesInorganic')}
+            color="blue"
+          />
+          <CompactToggle
+            label="Alieno"
+            active={layerVisibility.resourcesAlien}
+            onClick={() => onLayerToggle('resourcesAlien')}
+            color="purple"
+          />
+          <CompactToggle
+            label={`Meteo${significantWeather.length > 0 ? ` (${significantWeather.length})` : ''}`}
+            active={layerVisibility.weather}
+            onClick={() => onLayerToggle('weather')}
+            color="cyan"
+          />
+          <CompactToggle
+            label="Narrativa"
+            active={layerVisibility.narrative}
+            onClick={() => onLayerToggle('narrative')}
+            color="emerald"
+          />
+        </div>
+
+        {/* Advanced toggles (collapsed by default) */}
+        <details className="mt-2">
+          <summary className="text-xs text-white/40 cursor-pointer hover:text-white/60">
+            Avanzato
+          </summary>
+          <div className="grid grid-cols-2 gap-1.5 mt-1.5">
+            <CompactToggle
+              label="Cognizione"
+              active={layerVisibility.cognition}
+              onClick={() => onLayerToggle('cognition')}
+              color="amber"
+            />
+            <CompactToggle
+              label="Cultura"
+              active={layerVisibility.culture}
+              onClick={() => onLayerToggle('culture')}
+              color="rose"
+            />
+          </div>
+        </details>
+      </div>
     </div>
+  )
+}
+
+// Compact icon toggle for the collapsed bar
+function IconToggle({
+  active,
+  onClick,
+  title,
+  color,
+  children,
+  badge,
+}: {
+  active: boolean
+  onClick: () => void
+  title: string
+  color: string
+  children: React.ReactNode
+  badge?: number
+}) {
+  const colorClasses: Record<string, string> = {
+    white: 'text-white',
+    green: 'text-green-400',
+    blue: 'text-blue-400',
+    purple: 'text-purple-400',
+    cyan: 'text-cyan-400',
+    emerald: 'text-emerald-400',
+    amber: 'text-amber-400',
+    rose: 'text-rose-400',
+  }
+
+  return (
+    <button
+      onClick={onClick}
+      title={title}
+      className={`relative p-1.5 rounded transition-all ${
+        active
+          ? `${colorClasses[color]} bg-white/10`
+          : 'text-white/30 hover:text-white/50 hover:bg-white/5'
+      }`}
+    >
+      {children}
+      {badge !== undefined && badge > 0 && (
+        <span className="absolute -top-1 -right-1 bg-cyan-500 text-[10px] text-white rounded-full w-4 h-4 flex items-center justify-center">
+          {badge}
+        </span>
+      )}
+    </button>
+  )
+}
+
+// Compact toggle button for expanded panel
+function CompactToggle({
+  label,
+  active,
+  onClick,
+  color,
+}: {
+  label: string
+  active: boolean
+  onClick: () => void
+  color: string
+}) {
+  const colorClasses: Record<string, { bg: string; text: string }> = {
+    white: { bg: 'bg-white/20', text: 'text-white' },
+    green: { bg: 'bg-green-500/20', text: 'text-green-400' },
+    blue: { bg: 'bg-blue-500/20', text: 'text-blue-400' },
+    purple: { bg: 'bg-purple-500/20', text: 'text-purple-400' },
+    cyan: { bg: 'bg-cyan-500/20', text: 'text-cyan-400' },
+    emerald: { bg: 'bg-emerald-500/20', text: 'text-emerald-400' },
+    amber: { bg: 'bg-amber-500/20', text: 'text-amber-400' },
+    rose: { bg: 'bg-rose-500/20', text: 'text-rose-400' },
+  }
+
+  const colors = colorClasses[color] || colorClasses.white
+
+  return (
+    <button
+      onClick={onClick}
+      className={`px-2 py-1 rounded text-xs transition-all ${
+        active
+          ? `${colors.bg} ${colors.text}`
+          : 'bg-white/5 text-white/40 hover:bg-white/10 hover:text-white/60'
+      }`}
+    >
+      {label}
+    </button>
   )
 }
 

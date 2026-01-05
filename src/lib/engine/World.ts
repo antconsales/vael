@@ -31,7 +31,7 @@ import {
   NEATGenome,
 } from '../types'
 import type { Artifact } from './ToolSystem'
-import { WORLD, TIME, ZONES, BIRTH, SEASONS, CYCLES, USER_ACTIONS, ANIMA, PHYSICS, RESOURCES, PERFORMANCE } from './constants'
+import { WORLD, TIME, ZONES, BIRTH, SEASONS, CYCLES, USER_ACTIONS, ANIMA, PHYSICS, RESOURCES, PERFORMANCE, FEATURES } from './constants'
 import {
   generateId,
   generateEraName,
@@ -563,8 +563,8 @@ export async function tick(world: WorldType): Promise<{ world: WorldType; events
     // Aging con scarsità: più Animae = più consumo energia
     let updatedAnima = ageAnimaWithScarcity(anima, newTick, zone, scarcityModifier)
 
-    // Consuma energia dal pool mondiale
-    const energyConsumed = 0.5 * (1 / scarcityModifier)
+    // Consuma energia dal pool mondiale (reduced for better survival)
+    const energyConsumed = 0.25 * (1 / scarcityModifier)
     availableEnergy = Math.max(0, availableEnergy - energyConsumed)
 
     // === FISICA: Applica forze da weather e risorse ===
@@ -801,16 +801,38 @@ export async function tick(world: WorldType): Promise<{ world: WorldType; events
 
     // === SELEZIONE NATURALE: basso fitness = morte più probabile ===
     const fitness = updatedAnima.fitness?.total ?? 0.5
+    const animaZone = getZoneAt(updatedAnima.position)
+
+    // Ottieni modificatore morte da densità (auto-bilanciamento naturale)
+    const { getDeathModifierFromDensity } = await import('./NatureLaws')
+    const densityDeathModifier = getDeathModifierFromDensity(animaZone)
+
     // Se fitness molto basso E energia bassa, aumenta probabilità trascendenza
+    // Modificata da densità: più popolazione = più morte naturale
     if (fitness < 0.3 && updatedAnima.energy < 40) {
-      // Probabilità di morte proporzionale a quanto è basso il fitness
-      const deathChance = (0.3 - fitness) * 0.005 // Max 0.15% per tick
+      // Probabilità di morte proporzionale a quanto è basso il fitness * densità
+      const baseDeathChance = (0.3 - fitness) * 0.005 // Max 0.15% per tick
+      const deathChance = baseDeathChance * densityDeathModifier
       if (randomChance(deathChance)) {
         updatedAnima = {
           ...updatedAnima,
           energy: updatedAnima.energy - 10, // Penalità energia per scarso adattamento
           state: updatedAnima.energy <= 10 ? 'dying' : updatedAnima.state,
           transcendenceCause: updatedAnima.energy <= 10 ? 'starvation' : null,
+        }
+      }
+    }
+
+    // === MORTE NATURALE DA SOVRAPPOPOLAZIONE ===
+    // Anche Animae con fitness decente muoiono più facilmente se zona sovrappopolata
+    if (densityDeathModifier > 1.5 && updatedAnima.energy < 60) {
+      const overcrowdingDeathChance = (densityDeathModifier - 1.5) * 0.002
+      if (randomChance(overcrowdingDeathChance)) {
+        updatedAnima = {
+          ...updatedAnima,
+          energy: updatedAnima.energy - 15,
+          state: updatedAnima.energy <= 15 ? 'dying' : updatedAnima.state,
+          transcendenceCause: updatedAnima.energy <= 15 ? 'starvation' : null, // Use starvation as cause
         }
       }
     }
@@ -866,6 +888,7 @@ export async function tick(world: WorldType): Promise<{ world: WorldType; events
 
   // 6. Controlla espansione (nuova isola)
   let islands = [...world.islands]
+  let biomeGrid = world.biomeGrid ? [...world.biomeGrid] : []
 
   const expansionResult = checkExpansion(animae, islands, newTick)
   if (expansionResult.newIsland) {
@@ -881,6 +904,78 @@ export async function tick(world: WorldType): Promise<{ world: WorldType; events
   // 6.1 INFINITE UNIVERSE: Expand bounds based on Anima exploration
   // The universe grows dynamically as Animae venture beyond current limits
   bounds = expandBoundsForExploration(bounds, animae)
+
+  // 6.2 INFINITE WORLD: Chunk-based procedural expansion (if enabled)
+  if (FEATURES.INFINITE_WORLD) {
+    const {
+      checkExpansionNeeded,
+      expandWorld,
+      generateGeologicalEvent,
+      applyGeologicalEvent,
+      evolveBiomes,
+    } = await import('./InfiniteWorld')
+
+    // Check if any Anima is near world edges
+    const livingAnimae = animae.filter(a => a.transcendedAtTick === null)
+    const expansionNeeded = checkExpansionNeeded(livingAnimae, bounds)
+
+    if (expansionNeeded) {
+      // Expand world in that direction
+      const worldState = {
+        ...world,
+        animae,
+        resources,
+        wastes,
+        weather,
+        islands,
+        bounds,
+        biomeGrid,
+        time: newTime,
+      }
+
+      const { world: expandedWorld, event } = expandWorld(worldState as any, expansionNeeded.direction)
+
+      // Apply expanded state
+      bounds = expandedWorld.bounds
+      islands = expandedWorld.islands
+      biomeGrid = expandedWorld.biomeGrid
+
+      events.push(createEvent(newTick, 'mass_event', {
+        type: 'world_expansion',
+        direction: expansionNeeded.direction,
+        description: event.description,
+        newBounds: bounds,
+      }))
+    }
+
+    // Generate geological events occasionally (every ~1000 ticks on average)
+    if (newTick % 100 === 0) {
+      const worldState = {
+        ...world,
+        animae,
+        resources,
+        bounds,
+        time: newTime,
+      }
+      const geoEvent = generateGeologicalEvent(worldState as any, newTick)
+      if (geoEvent) {
+        const updatedWorld = applyGeologicalEvent(worldState as any, geoEvent)
+        resources = updatedWorld.resources
+
+        events.push(createEvent(newTick, 'mass_event', {
+          type: 'geological_event',
+          eventType: geoEvent.type,
+          center: geoEvent.center,
+          intensity: geoEvent.intensity,
+        }))
+      }
+    }
+
+    // Evolve biomes over geological time (every 10000 ticks)
+    if (newTick % 10000 === 0 && biomeGrid.length > 0) {
+      biomeGrid = evolveBiomes(biomeGrid, newTick, newTime.era)
+    }
+  }
 
   // 7. Soft reset se popolazione troppo bassa
   if (animae.length < WORLD.MIN_POPULATION && randomChance(WORLD.SOFT_RESET_CHANCE)) {
@@ -1630,23 +1725,20 @@ function handleBirths(
 
   // === ADAPTIVE EVOLUTION: Use dynamic limits instead of hard-coded ===
   const adaptiveLimits = getAdaptiveLimits()
-  const adaptiveMaxPop = adaptiveLimits.maxPopulation
   const adaptiveSoftCap = adaptiveLimits.softCapPopulation
 
-  // Hard cap check - now ADAPTIVE!
-  if (animae.length >= adaptiveMaxPop) {
-    return { animae: updatedAnimae, births }
-  }
-
-  // Check if hardware can support growth
-  if (!canGrow(animae.length)) {
-    return { animae: updatedAnimae, births }
-  }
-
-  // === ADAPTIVE POPULATION PRESSURE ===
-  // Uses performance-based modifier instead of fixed curve
+  // === NATURAL POPULATION PRESSURE (No hard cap!) ===
+  // Instead of blocking births completely, use logarithmic curve
+  // that approaches zero but never reaches it - true natural selection
   const pop = animae.length
-  const softCapModifier = getBirthModifierFromPerformance(pop)
+  const populationPressure = Math.log(pop / adaptiveSoftCap + 1)
+  const naturalBirthModifier = 1 / (1 + populationPressure * 2)
+
+  // Performance-based modifier (hardware limits)
+  const performanceModifier = getBirthModifierFromPerformance(pop)
+
+  // Combined modifier: natural pressure * hardware capability
+  const softCapModifier = naturalBirthModifier * performanceModifier
 
   // Stagione modifica probabilità
   const seasonModifier = SEASONS[time.season].birthModifier
@@ -1937,7 +2029,8 @@ function ageAnimaWithScarcity(
 ): AnimaType {
   const zoneModifier = ZONES[zone].modifiers.energyDrain
   // La scarsità aumenta il consumo energia (scarcityModifier basso = più consumo)
-  const scarcityDrain = 1 + (1 - scarcityModifier) * 0.5
+  // Reduced penalty from 0.5 to 0.15 for better survival
+  const scarcityDrain = 1 + (1 - scarcityModifier) * 0.15
 
   // === DENSITÀ: Zone sovrappopolate consumano più energia ===
   const densityModifier = getEnergyModifierFromDensity(zone)

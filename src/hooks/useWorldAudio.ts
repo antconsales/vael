@@ -35,6 +35,7 @@ interface UseWorldAudioReturn {
   playDeath: (pos: { x: number; y: number }) => void
   playDiscovery: (pos: { x: number; y: number }) => void
   playTranscendence: (pos: { x: number; y: number }) => void
+  playAurora: (duration?: number) => void
 }
 
 export function useWorldAudio(): UseWorldAudioReturn {
@@ -119,6 +120,11 @@ export function useWorldAudio(): UseWorldAudioReturn {
     audioRef.current.playTranscendence(pos)
   }, [isInitialized])
 
+  const playAurora = useCallback((duration: number = 10) => {
+    if (!audioRef.current || !isInitialized) return
+    audioRef.current.playAurora(duration)
+  }, [isInitialized])
+
   // Handle tab visibility - resume context when tab becomes visible
   useEffect(() => {
     const handleVisibilityChange = async () => {
@@ -147,6 +153,7 @@ export function useWorldAudio(): UseWorldAudioReturn {
     playDeath,
     playDiscovery,
     playTranscendence,
+    playAurora,
   }
 }
 
