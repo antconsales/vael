@@ -42,7 +42,7 @@ export const FEATURES = {
 
   /**
    * Theory of Mind - Animae model other Animae's mental states
-   * Status: ACTIVE but performance-heavy
+   * Status: ACTIVE (optimized) - runs at reduced frequency
    * When disabled: Simplifies social decisions
    */
   THEORY_OF_MIND: true,
@@ -60,8 +60,8 @@ export const FEATURES = {
 // ============================================================================
 
 export const TIME = {
-  /** Millisecondi tra ogni tick base */
-  TICK_INTERVAL_MS: 1500,
+  /** Millisecondi tra ogni tick base (increased for lower CPU) */
+  TICK_INTERVAL_MS: 2500,
 
   /** Ticks per completare un ciclo giorno/notte (aumentato per compensare tick più veloci) */
   TICKS_PER_CYCLE: 600,
@@ -96,22 +96,34 @@ export const PERFORMANCE = {
     MASSIVE: 30,    // 30 per tick
   },
 
-  /** Frequenza Soul Systems (ogni N tick) */
+  /** Frequenza Soul Systems (ogni N tick) - OPTIMIZED for lower CPU */
   SOUL_FREQUENCY: {
-    SMALL: 3,
-    MEDIUM: 5,
-    LARGE: 10,
-    HUGE: 15,
-    MASSIVE: 20,
+    SMALL: 5,
+    MEDIUM: 8,
+    LARGE: 15,
+    HUGE: 25,
+    MASSIVE: 40,
   },
 
-  /** Frequenza cognizione (ogni N tick) */
+  /** Frequenza cognizione (ogni N tick) - OPTIMIZED for lower CPU */
   COGNITION_FREQUENCY: {
-    SMALL: 1,       // Ogni tick
-    MEDIUM: 2,      // Ogni 2 tick
-    LARGE: 3,       // Ogni 3 tick
-    HUGE: 4,        // Ogni 4 tick
-    MASSIVE: 5,     // Ogni 5 tick
+    SMALL: 2,       // Ogni 2 tick
+    MEDIUM: 4,      // Ogni 4 tick
+    LARGE: 6,       // Ogni 6 tick
+    HUGE: 8,        // Ogni 8 tick
+    MASSIVE: 10,    // Ogni 10 tick
+  },
+
+  /** Theory of Mind optimization settings */
+  TOM_SETTINGS: {
+    /** Max Animae to update mental models per tick */
+    MAX_UPDATES_PER_TICK: 3,
+    /** Max Animae to verify predictions per tick */
+    MAX_VERIFICATIONS_PER_TICK: 2,
+    /** Max mental models per Anima (reduced from 30) */
+    MAX_MENTAL_MODELS: 12,
+    /** ToM runs every N cognition ticks (extra throttling) */
+    TOM_THROTTLE: 2,
   },
 
   /** Rendering LOD (Level of Detail) */

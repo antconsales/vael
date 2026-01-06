@@ -619,48 +619,52 @@ function getAuroraInstructions(
   const data = event.data as AuroraData
   const instructions: RenderInstruction[] = []
 
-  // Margini più ampi per un effetto più elegante
-  const marginX = width * 0.2
-  const auroraWidth = width - marginX * 2
+  // IMPROVED AURORA: Draw as flowing lines instead of filled rectangles
+  // This creates a more ethereal, natural look
 
   for (const wave of data.waves) {
-    const points: Vector2D[] = []
+    // Multiple flowing lines at different heights for depth
+    for (let layer = 0; layer < 3; layer++) {
+      const points: Vector2D[] = []
+      const layerOffset = layer * 0.03
 
-    // Usa curve più morbide con step più grandi
-    for (let i = 0; i <= auroraWidth; i += 15) {
-      const x = marginX + i
+      // Full width aurora, no hard margins
+      for (let i = 0; i <= width; i += 8) {
+        const x = i
 
-      // Fade morbido ai bordi (curva sinusoidale invece di lineare)
-      const edgeProgress = i / auroraWidth
-      const edgeFade = Math.sin(edgeProgress * Math.PI)  // 0 -> 1 -> 0 smooth
+        // Smooth edge fade using sine curve
+        const edgeProgress = i / width
+        const edgeFade = Math.sin(edgeProgress * Math.PI) // 0 -> 1 -> 0 smooth
 
-      // Combina più onde per un effetto più organico
-      const wave1 = Math.sin(x * wave.frequency * 0.015 + wave.phase + time * wave.speed)
-      const wave2 = Math.sin(x * wave.frequency * 0.008 + wave.phase * 1.5 + time * wave.speed * 0.7) * 0.5
-      const combinedWave = (wave1 + wave2) / 1.5
+        // Multiple overlapping waves for organic movement
+        const wave1 = Math.sin(x * wave.frequency * 0.012 + wave.phase + time * wave.speed + layer)
+        const wave2 = Math.sin(x * wave.frequency * 0.006 + wave.phase * 1.7 + time * wave.speed * 0.6) * 0.4
+        const wave3 = Math.sin(x * wave.frequency * 0.02 + time * wave.speed * 1.3) * 0.2
+        const combinedWave = (wave1 + wave2 + wave3) / 1.6
 
-      // Aurora che scende dall'alto (y piccolo = alto)
-      const baseY = height * data.height
-      const waveY = combinedWave * height * wave.amplitude * event.intensity * edgeFade
+        // Aurora at top of screen, flowing downward
+        const baseY = height * (data.height + layerOffset)
+        const waveY = combinedWave * height * wave.amplitude * event.intensity * edgeFade * 0.5
 
-      points.push({ x, y: baseY + waveY })
+        points.push({ x, y: Math.max(0, baseY + waveY) })
+      }
+
+      // Very low opacity for ethereal effect
+      const baseOpacity = parseFloat(wave.color.match(/[\d.]+\)$/)?.[0] || '0.2')
+      const finalOpacity = baseOpacity * event.intensity * 0.25 * (1 - layer * 0.2)
+
+      // Draw as stroke lines, not filled shapes - much cleaner
+      instructions.push({
+        type: 'path',
+        data: {
+          points,
+          color: wave.color.replace(/[\d.]+\)$/, `${finalOpacity})`),
+          fill: false,  // STROKE, not fill - no rectangular shapes
+          closePath: false,
+          lineWidth: 3 - layer * 0.5,
+        },
+      })
     }
-
-    // Opacità molto ridotta per effetto etereo
-    const baseOpacity = parseFloat(wave.color.match(/[\d.]+\)$/)?.[0] || '0.2')
-    const finalOpacity = baseOpacity * event.intensity * 0.6
-
-    instructions.push({
-      type: 'path',
-      data: {
-        points,
-        color: wave.color.replace(/[\d.]+\)$/, `${finalOpacity})`),
-        fill: true,
-        closePath: true,
-        bottomY: 0,  // Riempie verso l'alto (y=0)
-        useGradient: true,
-      },
-    })
   }
 
   return instructions

@@ -117,19 +117,19 @@ export interface CameraConfig {
 // ============================================================================
 
 const DEFAULT_CONFIG: CameraConfig = {
-  overviewInterval: 600,        // Every ~20 seconds at 30fps
-  overviewDuration: 150,        // ~5 seconds overview
-  minFocusDuration: 90,         // At least 3 seconds
-  maxFocusDuration: 300,        // At most 10 seconds
+  overviewInterval: 1200,       // Every ~40 seconds (rare overview)
+  overviewDuration: 120,        // ~4 seconds overview (shorter)
+  minFocusDuration: 200,        // At least 7 seconds on one subject
+  maxFocusDuration: 500,        // At most ~17 seconds before switching
 
-  transitionSpeed: 0.03,
-  zoomSpeed: 0.02,
-  smoothing: 0.85,
+  transitionSpeed: 0.02,        // Smooth transitions
+  zoomSpeed: 0.015,             // Smooth zoom
+  smoothing: 0.88,              // Good smoothing
 
-  overviewZoom: 0.3,
-  standardZoom: 1.0,
-  closeupZoom: 2.0,
-  extremeCloseupZoom: 4.0,
+  overviewZoom: 1.5,            // Nice overview showing clusters
+  standardZoom: 2.5,            // Close enough to see individual Animae
+  closeupZoom: 3.5,             // Good closeup for events
+  extremeCloseupZoom: 5.0,      // For special events
 
   birthWeight: 0.9,
   deathWeight: 0.8,
@@ -145,10 +145,10 @@ const DEFAULT_CONFIG: CameraConfig = {
 
 let config: CameraConfig = { ...DEFAULT_CONFIG }
 let camera: CameraState = {
-  x: 0,
-  y: 0,
-  zoom: 1,
-  mode: 'overview',
+  x: 40,  // Start at approximate world center
+  y: 30,
+  zoom: 0.6,
+  mode: 'wander',  // Start in wander mode for immediate movement
   targetId: null,
   transitionProgress: 1,
   lastModeChange: 0,
@@ -158,7 +158,7 @@ let camera: CameraState = {
 let interestPoints: InterestPoint[] = []
 let currentDirective: CameraDirective | null = null
 let directiveStartState: CameraState | null = null
-let ticksSinceOverview = 0
+let ticksSinceOverview = 590  // Start high so first overview happens quickly
 let isAutoPilot = true
 
 // ============================================================================
@@ -376,8 +376,8 @@ function createOverviewDirective(tick: number): CameraDirective {
     targetY: centerY,
     targetZoom: config.overviewZoom,
     mode: 'overview',
-    duration: 60,  // Transition duration
-    easing: 'easeInOut',
+    duration: 120,  // Longer, smoother transition (was 60)
+    easing: 'contemplative',  // Slower easing
     reason: 'Periodic overview',
   }
 }
@@ -392,8 +392,8 @@ function createEventDirective(point: InterestPoint, tick: number): CameraDirecti
     targetY: point.y,
     targetZoom: zoom,
     mode: 'event',
-    duration: 45,
-    easing: point.priority > 0.8 ? 'dramatic' : 'easeInOut',
+    duration: 90,  // Longer transition (was 45)
+    easing: 'easeInOut',
     reason: `Event: ${point.type}`,
   }
 }
@@ -407,8 +407,8 @@ function createFollowDirective(
     targetY: target.y,
     targetZoom: config.standardZoom,
     mode: 'follow',
-    duration: 60,
-    easing: 'easeInOut',
+    duration: 100,  // Longer, smoother follow (was 60)
+    easing: 'contemplative',  // Slow, cinematic
     reason: `Following Anima`,
   }
 }
@@ -422,9 +422,9 @@ function createWanderDirective(tick: number): CameraDirective {
   return {
     targetX,
     targetY,
-    targetZoom: config.standardZoom * (0.8 + Math.random() * 0.4),
+    targetZoom: config.standardZoom * (0.85 + Math.random() * 0.3),  // Less zoom variation
     mode: 'wander',
-    duration: 120,
+    duration: 180,  // Much longer wander (was 120)
     easing: 'contemplative',
     reason: 'Wandering',
   }

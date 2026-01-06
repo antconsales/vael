@@ -17,8 +17,8 @@ import { useEffect, useRef, useCallback, useState } from 'react'
 import { GeminiLLMBridge, type LLMWorldContext } from '@/lib/kronos/LLMBridge'
 import { getCosmoUIBridge } from '@/lib/cosmo/CosmoUIBridge'
 
-// Gemini API key (free tier)
-const GEMINI_API_KEY = process.env.NEXT_PUBLIC_GEMINI_API_KEY || 'AIzaSyAZthKOeV3cziPL-jTsCTH4pWM6DKAiE0E'
+// Gemini API key (client-side read; prefer server proxy for production)
+const GEMINI_API_KEY = process.env.NEXT_PUBLIC_GEMINI_API_KEY
 
 // Narration interval (in ticks)
 const NARRATION_INTERVAL_TICKS = 150 // ~2 minutes between narrations
@@ -85,14 +85,15 @@ export function useGeminiNarrator(
 
   // Initialize Gemini bridge
   useEffect(() => {
-    if (!enabled) return
+    if (!enabled || !GEMINI_API_KEY) {
+      console.warn('[GeminiNarrator] Disabilitato: API key Gemini non presente')
+      return
+    }
 
-    console.log('[GeminiNarrator] Initializing with API key:', GEMINI_API_KEY.slice(0, 10) + '...')
     geminiRef.current = new GeminiLLMBridge({
       apiKey: GEMINI_API_KEY,
       model: 'gemini-2.0-flash-exp',  // FIX: Updated from deprecated gemini-1.5-flash
     })
-    console.log('[GeminiNarrator] Bridge created, ready:', geminiRef.current.isReady())
 
     // Update rate limit stats periodically
     const interval = setInterval(() => {

@@ -16,6 +16,7 @@ export const runtime = 'nodejs' // SSE richiede Node.js runtime
 
 export async function GET(request: NextRequest) {
   const encoder = new TextEncoder()
+  const lastSentRef = { value: 0 }
 
   const stream = new ReadableStream({
     start(controller) {
@@ -35,13 +36,18 @@ export async function GET(request: NextRequest) {
       // Subscribe agli aggiornamenti
       const unsubscribe = subscribeToUpdates((snapshot) => {
         try {
+          const now = Date.now()
+          // Throttle per evitare saturazione (max 4Hz)
+          if (now - lastSentRef.value < 250) return
+          lastSentRef.value = now
+
           const stats = getSimulationStats()
           controller.enqueue(
             encoder.encode(`data: ${JSON.stringify({
               type: 'update',
               snapshot,
               stats,
-              timestamp: Date.now(),
+              timestamp: now,
             })}\n\n`)
           )
         } catch {

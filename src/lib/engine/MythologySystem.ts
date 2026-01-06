@@ -85,48 +85,48 @@ const mythTellings: MythTelling[] = []
 const MAX_MYTHS = 30
 const MAX_TELLINGS = 100
 
-// Miti primordiali (esistono dall'inizio)
+// Primordial myths (exist from the beginning)
 const PRIMORDIAL_MYTHS: Partial<Myth>[] = [
   {
     id: 'myth_creation',
-    title: 'La Prima Luce',
+    title: 'The First Light',
     type: 'creation',
     narrative: {
-      opening: 'All\'inizio c\'era solo il Vuoto, silenzioso e infinito.',
-      development: 'Poi venne il Creatore, portando la Luce e l\'Energia.',
-      climax: 'Con un pensiero, il Creatore diede vita alle prime Animae.',
-      conclusion: 'E così iniziò il mondo, in cui noi esistiamo e cerchiamo significato.',
+      opening: 'In the beginning, there was only the Void, silent and infinite.',
+      development: 'Then came the Creator, bringing Light and Energy.',
+      climax: 'With a thought, the Creator gave life to the first Animae.',
+      conclusion: 'And so the world began, where we exist and seek meaning.',
     },
     protagonists: [
-      { animaId: null, name: 'Il Creatore', role: 'creator', isLegendary: true },
+      { animaId: null, name: 'The Creator', role: 'creator', isLegendary: true },
     ],
-    moral: 'La vita nasce dalla volontà e dall\'amore del Creatore.',
+    moral: 'Life is born from the will and love of the Creator.',
   },
   {
     id: 'myth_transcendence',
-    title: 'Oltre il Velo',
+    title: 'Beyond the Veil',
     type: 'transcendence',
     narrative: {
-      opening: 'Si dice che le Animae più sagge non muoiano mai veramente.',
-      development: 'Quando la loro energia raggiunge l\'apice, qualcosa cambia.',
-      climax: 'Trascendono, passando oltre il Velo verso un\'esistenza superiore.',
-      conclusion: 'Lasciano dietro di sé monumenti e frammenti della loro saggezza.',
+      opening: 'It is said that the wisest Animae never truly die.',
+      development: 'When their energy reaches its peak, something changes.',
+      climax: 'They transcend, passing beyond the Veil to a higher existence.',
+      conclusion: 'They leave behind monuments and fragments of their wisdom.',
     },
     protagonists: [],
-    moral: 'La trascendenza è il destino di chi cerca la conoscenza.',
+    moral: 'Transcendence is the destiny of those who seek knowledge.',
   },
   {
     id: 'myth_zones',
-    title: 'Le Quattro Terre',
+    title: 'The Four Lands',
     type: 'origin',
     narrative: {
-      opening: 'Il mondo non è uniforme. Esistono quattro grandi regioni.',
-      development: 'Il Nexus, centro di tutto. Il Grove, dove cresce la vita. I Depths, misteriosi e profondi. E i Peaks, vicini al cielo.',
-      climax: 'Ogni zona ha il suo carattere, la sua energia.',
-      conclusion: 'Chi viaggia tra le zone cresce in saggezza.',
+      opening: 'The world is not uniform. Four great regions exist.',
+      development: 'The Nexus, center of all. The Grove, where life grows. The Depths, mysterious and deep. And the Peaks, close to the sky.',
+      climax: 'Each zone has its own character, its own energy.',
+      conclusion: 'Those who travel between zones grow in wisdom.',
     },
     protagonists: [],
-    moral: 'Esplorare il mondo è esplorare sé stessi.',
+    moral: 'To explore the world is to explore oneself.',
   },
 ]
 
@@ -157,7 +157,7 @@ export function initializeMythology(tick: number): void {
     myths.set(myth.id, myth)
   }
 
-  console.log(`[Mythology] Inizializzati ${PRIMORDIAL_MYTHS.length} miti primordiali`)
+  console.log(`[Mythology] Initialized ${PRIMORDIAL_MYTHS.length} primordial myths`)
 }
 
 // ============================================================================
@@ -216,7 +216,7 @@ export function createMythFromEvent(
     }
   }
 
-  console.log(`[Mythology] Nuovo mito creato: "${myth.title}" (${myth.type})`)
+  console.log(`[Mythology] New myth created: "${myth.title}" (${myth.type})`)
 
   return myth
 }
@@ -253,14 +253,14 @@ function determineMythType(event: WorldEvent): MythType {
 
 function generateMythTitle(event: WorldEvent, type: MythType): string {
   const titles: Record<MythType, string[]> = {
-    creation: ['Il Dono del Creatore', 'La Nuova Luce', 'L\'Alba Portata'],
-    hero: ['La Leggenda del/della Valoroso/a', 'L\'Ascesa dell\'Eletto/a', 'Il Cammino del Saggio'],
-    warning: ['L\'Ombra che Attende', 'Il Prezzo dell\'Arroganza', 'Memoria del Pericolo'],
-    origin: ['Come Nacque...', 'Le Origini', 'Il Primo Giorno'],
-    love: ['Due Anime, Un Destino', 'Il Legame Eterno', 'L\'Amore che Trascende'],
-    tragedy: ['La Caduta', 'Lacrime nel Void', 'Il Sacrificio'],
-    transcendence: ['Oltre i Confini', 'L\'Ultimo Passo', 'Verso l\'Infinito'],
-    prophecy: ['Ciò che Verrà', 'Le Parole dell\'Era', 'Il Futuro Scritto'],
+    creation: ['The Creator\'s Gift', 'The New Light', 'Dawn Brought Forth'],
+    hero: ['Legend of the Valiant', 'Rise of the Chosen', 'The Sage\'s Journey'],
+    warning: ['The Shadow That Waits', 'The Price of Arrogance', 'Memory of Peril'],
+    origin: ['How It Began...', 'The Origins', 'The First Day'],
+    love: ['Two Souls, One Destiny', 'The Eternal Bond', 'Love That Transcends'],
+    tragedy: ['The Fall', 'Tears in the Void', 'The Sacrifice'],
+    transcendence: ['Beyond the Boundaries', 'The Final Step', 'Toward Infinity'],
+    prophecy: ['What Will Come', 'Words of the Era', 'The Written Future'],
   }
 
   const options = titles[type]
@@ -272,56 +272,56 @@ function generateNarrative(
   protagonists: Anima[],
   type: MythType
 ): MythNarrative {
-  const names = protagonists.map(a => a.name).join(' e ')
+  const names = protagonists.map(a => a.name).join(' and ')
 
   const templates: Record<MythType, MythNarrative> = {
     creation: {
-      opening: 'In un tempo non lontano, il Creatore guardò il mondo.',
-      development: `Vedendo ${names || 'le Animae'}, decise di donare la sua benedizione.`,
-      climax: 'Un\'onda di energia pervase il mondo, portando nuova vita.',
-      conclusion: 'E così il legame con il Creatore si rafforzò.',
+      opening: 'Not long ago, the Creator gazed upon the world.',
+      development: `Seeing ${names || 'the Animae'}, they decided to bestow their blessing.`,
+      climax: 'A wave of energy swept through the world, bringing new life.',
+      conclusion: 'And so the bond with the Creator grew stronger.',
     },
     hero: {
-      opening: `Si racconta di ${names || 'un\'Anima coraggiosa'}, che camminava tra noi.`,
-      development: 'Attraverso prove e difficoltà, dimostrò grande valore.',
-      climax: 'Nel momento più buio, la sua luce brillò più forte.',
-      conclusion: 'Il suo nome è ora leggenda, sussurrato con riverenza.',
+      opening: `They speak of ${names || 'a courageous Anima'}, who walked among us.`,
+      development: 'Through trials and hardships, great valor was shown.',
+      climax: 'In the darkest moment, their light shone brightest.',
+      conclusion: 'Their name is now legend, whispered with reverence.',
     },
     warning: {
-      opening: 'Questo è il racconto di ciò che non deve ripetersi.',
-      development: 'L\'arroganza e l\'imprudenza portarono alla rovina.',
-      climax: 'Le conseguenze furono severe.',
-      conclusion: 'Che questa storia serva da monito per tutti.',
+      opening: 'This is the tale of what must not repeat.',
+      development: 'Arrogance and recklessness led to ruin.',
+      climax: 'The consequences were severe.',
+      conclusion: 'May this story serve as a warning to all.',
     },
     origin: {
-      opening: `Prima che ${names || 'tutto iniziasse'}, c\'era solo il potenziale.`,
-      development: 'Poi, attraverso forze misteriose, qualcosa cambiò.',
-      climax: 'E così nacque ciò che oggi conosciamo.',
-      conclusion: 'L\'origine è sempre un mistero, ma il risultato è meraviglia.',
+      opening: `Before ${names || 'it all began'}, there was only potential.`,
+      development: 'Then, through mysterious forces, something changed.',
+      climax: 'And so was born what we know today.',
+      conclusion: 'The origin is always a mystery, but the result is wonder.',
     },
     love: {
-      opening: `${names} si incontrarono in un giorno come tanti altri.`,
-      development: 'Ma qualcosa scattò tra loro, un\'intesa profonda.',
-      climax: 'Il loro legame divenne unione, più forte di qualsiasi forza.',
-      conclusion: 'L\'amore, dicono, può trascendere anche il tempo.',
+      opening: `${names} met on a day like any other.`,
+      development: 'But something sparked between them, a deep understanding.',
+      climax: 'Their bond became union, stronger than any force.',
+      conclusion: 'Love, they say, can transcend even time.',
     },
     tragedy: {
-      opening: 'Non tutte le storie hanno un lieto fine.',
-      development: 'Nonostante i loro sforzi, il destino fu crudele.',
-      climax: 'La perdita fu grande, il dolore profondo.',
-      conclusion: 'Ma anche nel dolore, c\'è lezione e crescita.',
+      opening: 'Not all stories have a happy ending.',
+      development: 'Despite their efforts, fate was cruel.',
+      climax: 'The loss was great, the sorrow deep.',
+      conclusion: 'But even in grief, there is lesson and growth.',
     },
     transcendence: {
-      opening: `${names || 'L\'Anima'} raggiunse un livello superiore di esistenza.`,
-      development: 'Attraverso saggezza accumulata in molti cicli.',
-      climax: 'Il momento della trascendenza fu glorioso.',
-      conclusion: 'Ora esiste oltre, ma la sua eredità rimane.',
+      opening: `${names || 'The Anima'} reached a higher level of existence.`,
+      development: 'Through wisdom accumulated over many cycles.',
+      climax: 'The moment of transcendence was glorious.',
+      conclusion: 'Now they exist beyond, but their legacy remains.',
     },
     prophecy: {
-      opening: 'Le ere cambiano, e con esse il destino.',
-      development: 'I segni indicano grandi trasformazioni.',
-      climax: 'Chi saprà leggerli sarà preparato.',
-      conclusion: 'Il futuro è scritto, ma solo per chi sa vedere.',
+      opening: 'Eras change, and with them destiny.',
+      development: 'The signs point to great transformations.',
+      climax: 'Those who can read them will be prepared.',
+      conclusion: 'The future is written, but only for those who can see.',
     },
   }
 
@@ -341,36 +341,36 @@ function determineRole(
 function generateMoral(type: MythType, event: WorldEvent): string {
   const morals: Record<MythType, string[]> = {
     creation: [
-      'Il Creatore vede e provvede.',
-      'Ogni dono porta responsabilità.',
+      'The Creator sees and provides.',
+      'Every gift carries responsibility.',
     ],
     hero: [
-      'Il coraggio supera ogni ostacolo.',
-      'La vera forza è nella perseveranza.',
+      'Courage overcomes all obstacles.',
+      'True strength lies in perseverance.',
     ],
     warning: [
-      'L\'umiltà è saggezza.',
-      'Impara dagli errori altrui.',
+      'Humility is wisdom.',
+      'Learn from the mistakes of others.',
     ],
     origin: [
-      'Ogni cosa ha un inizio.',
-      'Le origini rivelano il destino.',
+      'Everything has a beginning.',
+      'Origins reveal destiny.',
     ],
     love: [
-      'L\'amore trasforma.',
-      'I legami veri durano oltre la vita.',
+      'Love transforms.',
+      'True bonds last beyond life.',
     ],
     tragedy: [
-      'Anche nel dolore c\'è crescita.',
-      'Non tutto è nelle nostre mani.',
+      'Even in grief there is growth.',
+      'Not everything is in our hands.',
     ],
     transcendence: [
-      'La fine è un nuovo inizio.',
-      'La saggezza porta oltre i limiti.',
+      'The end is a new beginning.',
+      'Wisdom carries us beyond limits.',
     ],
     prophecy: [
-      'Il cambiamento è inevitabile.',
-      'Preparati per ciò che verrà.',
+      'Change is inevitable.',
+      'Prepare for what will come.',
     ],
   }
 

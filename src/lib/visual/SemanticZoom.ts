@@ -232,24 +232,24 @@ function findInterests(
       case 'birth':
         priority = INTEREST_PRIORITIES.birth
         type = 'birth'
-        description = 'Nuova nascita!'
+        description = 'New birth!'
         break
       case 'death':
       case 'transcendence':
         priority = INTEREST_PRIORITIES.death
         type = 'event'
-        description = 'Trascendenza'
+        description = 'Transcendence'
         break
       case 'conflict':
       case 'fight':
         priority = INTEREST_PRIORITIES.conflict
         type = 'conflict'
-        description = 'Conflitto in corso'
+        description = 'Conflict in progress'
         break
       case 'bond_formed':
         priority = 5
         type = 'event'
-        description = 'Nuovo legame formato'
+        description = 'New bond formed'
         break
     }
 

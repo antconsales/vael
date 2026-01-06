@@ -101,8 +101,8 @@ let cultureState: CultureState = {
 
 const POTENTIAL_RITUALS: Omit<Ritual, 'id' | 'discoveredAtTick' | 'discoveredBy' | 'performanceCount' | 'lastPerformedTick'>[] = [
   {
-    name: "Danza dell'Alba",
-    description: "Le Animae si muovono insieme in cerchio all'alba",
+    name: "Dawn Dance",
+    description: "Animae move together in a circle at dawn",
     type: 'dance',
     zone: null,
     cycle: 'dawn',
@@ -113,8 +113,8 @@ const POTENTIAL_RITUALS: Omit<Ritual, 'id' | 'discoveredAtTick' | 'discoveredBy'
     bondBonus: 0.1,
   },
   {
-    name: "Meditazione del Nexus",
-    description: "Raccoglimento silenzioso nel cuore del Nexus",
+    name: "Nexus Meditation",
+    description: "Silent gathering at the heart of the Nexus",
     type: 'meditation',
     zone: 'nexus',
     cycle: null,
@@ -125,8 +125,8 @@ const POTENTIAL_RITUALS: Omit<Ritual, 'id' | 'discoveredAtTick' | 'discoveredBy'
     bondBonus: 0.05,
   },
   {
-    name: "Canto delle Profondità",
-    description: "Risonanza collettiva nelle Depths",
+    name: "Song of the Depths",
+    description: "Collective resonance in the Depths",
     type: 'gathering',
     zone: 'depths',
     cycle: 'night',
@@ -137,8 +137,8 @@ const POTENTIAL_RITUALS: Omit<Ritual, 'id' | 'discoveredAtTick' | 'discoveredBy'
     bondBonus: 0.15,
   },
   {
-    name: "Veglia dei Trascesi",
-    description: "Commemorazione di chi ha trasceso",
+    name: "Vigil of the Transcended",
+    description: "Commemoration of those who transcended",
     type: 'mourning',
     zone: null,
     cycle: 'dusk',
@@ -149,8 +149,8 @@ const POTENTIAL_RITUALS: Omit<Ritual, 'id' | 'discoveredAtTick' | 'discoveredBy'
     bondBonus: 0.2,
   },
   {
-    name: "Festa dell'Energia",
-    description: "Celebrazione quando c'è abbondanza di energia",
+    name: "Festival of Energy",
+    description: "Celebration when energy is abundant",
     type: 'celebration',
     zone: 'grove',
     cycle: 'day',
@@ -161,8 +161,8 @@ const POTENTIAL_RITUALS: Omit<Ritual, 'id' | 'discoveredAtTick' | 'discoveredBy'
     bondBonus: 0.1,
   },
   {
-    name: "Cerchio dell'Insegnamento",
-    description: "Le Animae anziane insegnano ai giovani",
+    name: "Circle of Teaching",
+    description: "Elder Animae teach the young",
     type: 'teaching',
     zone: null,
     cycle: null,
@@ -173,8 +173,8 @@ const POTENTIAL_RITUALS: Omit<Ritual, 'id' | 'discoveredAtTick' | 'discoveredBy'
     bondBonus: 0.25,
   },
   {
-    name: "Creazione Collettiva",
-    description: "Insieme si crea un nuovo glifo",
+    name: "Collective Creation",
+    description: "Together they create a new glyph",
     type: 'creation',
     zone: 'peaks',
     cycle: null,
@@ -185,8 +185,8 @@ const POTENTIAL_RITUALS: Omit<Ritual, 'id' | 'discoveredAtTick' | 'discoveredBy'
     bondBonus: 0.3,
   },
   {
-    name: "Saluto della Notte",
-    description: "Saluto rituale prima del riposo",
+    name: "Night Greeting",
+    description: "Ritual greeting before rest",
     type: 'greeting',
     zone: null,
     cycle: 'night',

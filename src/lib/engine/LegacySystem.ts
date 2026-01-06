@@ -140,7 +140,7 @@ export function createLegacy(anima: Anima, tick: number): Legacy {
     }
   }
 
-  console.log(`[Legacy] ${anima.name} ha lasciato un'eredità: ${monumentType}`)
+  console.log(`[Legacy] ${anima.name} left a legacy: ${monumentType}`)
 
   return legacy
 }

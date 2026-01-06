@@ -31,6 +31,7 @@ import {
   Emotion,
 } from '../types'
 import { generateId, clamp, randomBetween, randomChance, distance } from './utils'
+import { PERFORMANCE } from './constants'
 
 // ============================================================================
 // TYPES
@@ -335,18 +336,18 @@ export function updateMentalModel(
   const mentalModels = new Map(state.mentalModels)
   mentalModels.set(observed.id, newModel)
 
-  // Limita numero di modelli
-  if (mentalModels.size > 30) {
-    // Rimuovi il modello più vecchio non interagito
-    let oldestId: AnimaId | null = null
-    let oldestTick = Infinity
-    for (const [id, model] of mentalModels) {
-      if (model.lastUpdatedTick < oldestTick) {
-        oldestTick = model.lastUpdatedTick
-        oldestId = id
-      }
+  // Limita numero di modelli (ottimizzato)
+  const maxModels = PERFORMANCE.TOM_SETTINGS.MAX_MENTAL_MODELS
+  if (mentalModels.size > maxModels) {
+    // Rimuovi i modelli più vecchi non interagiti
+    const sortedByAge = Array.from(mentalModels.entries())
+      .sort((a, b) => a[1].lastUpdatedTick - b[1].lastUpdatedTick)
+
+    // Rimuovi modelli finché non siamo sotto il limite
+    while (mentalModels.size > maxModels && sortedByAge.length > 0) {
+      const oldest = sortedByAge.shift()
+      if (oldest) mentalModels.delete(oldest[0])
     }
-    if (oldestId) mentalModels.delete(oldestId)
   }
 
   return {
@@ -972,6 +973,7 @@ export function getToMModifiers(
 
 /**
  * Processa un tick del sistema Theory of Mind.
+ * OTTIMIZZATO: Ridotto il numero di aggiornamenti per tick.
  */
 export function processToMTick(
   state: ToMState,
@@ -981,8 +983,9 @@ export function processToMTick(
 ): ToMState {
   let updated = state
 
-  // Aggiorna modelli mentali per Animae vicine
-  for (const other of nearbyAnimae.slice(0, 5)) { // Max 5 per tick
+  // Aggiorna modelli mentali per Animae vicine (OTTIMIZZATO: ridotto da 5)
+  const maxUpdates = PERFORMANCE.TOM_SETTINGS.MAX_UPDATES_PER_TICK
+  for (const other of nearbyAnimae.slice(0, maxUpdates)) {
     const interactionType = observer.state === 'bonding' || observer.state === 'socializing'
       ? 'interact'
       : 'observe'
@@ -990,24 +993,25 @@ export function processToMTick(
     updated = updateMentalModel(updated, observer, other, interactionType, tick)
   }
 
-  // Verifica previsioni (se abbiamo osservato azioni)
-  for (const other of nearbyAnimae) {
-    const actionMap: Record<AnimaState, string> = {
-      awake: 'explore',
-      resting: 'rest',
-      dreaming: 'rest',
-      creating: 'cooperate',
-      bonding: 'cooperate',
-      wandering: 'explore',
-      dying: 'avoid',
-      fighting: 'attack',
-      teaching: 'cooperate',
-      learning: 'cooperate',
-      nurturing: 'cooperate',
-      socializing: 'cooperate',
-      eating: 'explore',
-    }
+  // Verifica previsioni (OTTIMIZZATO: limitato invece di tutti)
+  const maxVerifications = PERFORMANCE.TOM_SETTINGS.MAX_VERIFICATIONS_PER_TICK
+  const actionMap: Record<AnimaState, string> = {
+    awake: 'explore',
+    resting: 'rest',
+    dreaming: 'rest',
+    creating: 'cooperate',
+    bonding: 'cooperate',
+    wandering: 'explore',
+    dying: 'avoid',
+    fighting: 'attack',
+    teaching: 'cooperate',
+    learning: 'cooperate',
+    nurturing: 'cooperate',
+    socializing: 'cooperate',
+    eating: 'explore',
+  }
 
+  for (const other of nearbyAnimae.slice(0, maxVerifications)) {
     const actualAction = actionMap[other.state] || 'neutral'
     updated = verifyPrediction(updated, other.id, actualAction, tick)
   }

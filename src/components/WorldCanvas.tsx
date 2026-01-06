@@ -310,6 +310,8 @@ interface WorldCanvasProps {
   currentTick?: number
   /** Override zoom level from parent (for stream mode zoom out) */
   zoomOverride?: number
+  /** Override camera position from parent (world coordinates) - disables internal SmartCamera pan */
+  cameraPositionOverride?: { x: number; y: number }
   /** Callback per eventi cosmici (aurora, eclipse, etc.) */
   onCosmicEvent?: (eventType: string, duration: number) => void
 }
@@ -350,6 +352,7 @@ export default function WorldCanvas({
   pseudo3DEnabled = true,
   currentTick = 0,
   zoomOverride,
+  cameraPositionOverride,
   onCosmicEvent,
 }: WorldCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -408,6 +411,12 @@ export default function WorldCanvas({
       setZoom(zoomOverride)
     }
   }, [zoomOverride])
+
+  // Store camera position override target for animation loop
+  const cameraPositionTargetRef = useRef<{ x: number; y: number } | null>(null)
+  useEffect(() => {
+    cameraPositionTargetRef.current = cameraPositionOverride || null
+  }, [cameraPositionOverride])
 
   // 3D Rotation state (degrees)
   const [tilt, setTilt] = useState(0)   // X-axis rotation (pitch - look up/down)
@@ -535,6 +544,8 @@ export default function WorldCanvas({
   // Smart Camera AI - LLM CAMERA DIRECTOR
   // Uses Gemini to make intelligent, story-driven camera decisions
   // Il CameraDirectorAI ha già il suo throttling interno (8 sec tra richieste)
+  // NOTE: Skip pan updates when cameraPositionOverride is provided (external camera control)
+  const skipInternalPan = !!cameraPositionOverride
   useEffect(() => {
     if (!smartCameraEnabled) return
 
@@ -543,11 +554,52 @@ export default function WorldCanvas({
     const canvas = canvasRef.current
     if (!canvas) return
 
+    // If external camera position override is present, use that instead of internal logic
+    if (skipInternalPan && cameraPositionTargetRef.current) {
+      const target = cameraPositionTargetRef.current
+      const worldW = worldDimensions.width
+      const worldH = worldDimensions.height
+
+      // Convert world coordinates to screen pixel position
+      // The target should appear at center of screen
+      const scaleX = canvas.width / worldW
+      const scaleY = canvas.height / worldH
+
+      // Where the target would be drawn in screen pixels (before zoom/pan)
+      const targetScreenX = (target.x - worldDimensions.offsetX) * scaleX
+      const targetScreenY = (target.y - worldDimensions.offsetY) * scaleY
+
+      // Canvas center
+      const centerX = canvas.width / 2
+      const centerY = canvas.height / 2
+
+      // Canvas transform: translate(center) -> scale(zoom) -> translate(-center + pan)
+      // A point at screenX ends up at: (screenX - center + panX) * zoom + center
+      // For target to appear at center: (targetScreenX - center + panX) * zoom + center = center
+      // Solving: panX = center - targetScreenX (panX NOT affected by zoom)
+      const targetPanX = centerX - targetScreenX
+      const targetPanY = centerY - targetScreenY
+
+      // Smooth lerp for cinematic camera movement
+      const lerpSpeed = 0.08  // Good balance of smooth and responsive
+      setPanX(current => current + (targetPanX - current) * lerpSpeed)
+      setPanY(current => current + (targetPanY - current) * lerpSpeed)
+
+      // Keep subtle 3D effects active (slower oscillation for cinematic feel)
+      const subtleTilt = 15 + Math.sin(currentTick * 0.0002) * 3
+      const subtleOrbit = Math.sin(currentTick * 0.00015) * 5
+      setTargetTilt(subtleTilt)
+      setTargetOrbit(subtleOrbit)
+      return
+    }
+
     // No Animae? Slow zoom out to panoramic
     if (population === 0) {
       setZoom(current => current + (0.5 - current) * 0.008)
-      setPanX(current => current * 0.995)
-      setPanY(current => current * 0.995)
+      if (!skipInternalPan) {
+        setPanX(current => current * 0.995)
+        setPanY(current => current * 0.995)
+      }
       setTargetTilt(25)
       setTargetOrbit(Math.sin(currentTick * 0.0003) * 15)
       return
@@ -661,8 +713,11 @@ export default function WorldCanvas({
       // VERY slow lerp for smooth, intentional camera movement
       const lerpSpeed = 0.008 // Much slower than before (was 0.025)
 
-      setPanX(current => current + (targetPanX - current) * lerpSpeed)
-      setPanY(current => current + (targetPanY - current) * lerpSpeed)
+      // Only update pan if external override not present
+      if (!skipInternalPan) {
+        setPanX(current => current + (targetPanX - current) * lerpSpeed)
+        setPanY(current => current + (targetPanY - current) * lerpSpeed)
+      }
       setZoom(current => current + (shot.zoom - current) * lerpSpeed)
 
       // Apply 3D rotation from shot with slow oscillation
@@ -718,8 +773,11 @@ export default function WorldCanvas({
       const lerpSpeed = 0.01
       const focusZoom = mostInteresting ? 0.6 : 0.45
 
-      setPanX(current => current + (targetPanX - current) * lerpSpeed)
-      setPanY(current => current + (targetPanY - current) * lerpSpeed)
+      // Only update pan if external override not present
+      if (!skipInternalPan) {
+        setPanX(current => current + (targetPanX - current) * lerpSpeed)
+        setPanY(current => current + (targetPanY - current) * lerpSpeed)
+      }
       setZoom(current => current + (focusZoom - current) * lerpSpeed)
 
       // Keep subtle motion so the stream never feels static
@@ -729,7 +787,7 @@ export default function WorldCanvas({
       setTargetOrbit(fallbackOrbit)
     }
 
-  }, [smartCameraEnabled, animae, selectedAnimaId, currentTick, cycle])
+  }, [smartCameraEnabled, animae, selectedAnimaId, currentTick, cycle, skipInternalPan, worldDimensions])
 
   // Trova l'anima sotto il cursore (considering camera transform)
   const findAnimaAt = useCallback((x: number, y: number, canvas: HTMLCanvasElement) => {
@@ -1282,45 +1340,10 @@ export default function WorldCanvas({
     // NOTE: Cycle lighting moved to AFTER ctx.restore() to prevent dark rectangle
 
     // ==========================================
-    // PSEUDO-3D SHADOWS LAYER (drawn first, below Animae)
+    // PSEUDO-3D SHADOWS LAYER - DISABLED
+    // Shadows create visual noise without adding clarity
     // ==========================================
-    if (pseudo3DEnabled && layerVisibility.animae) {
-      const scaleX = width / WORLD_WIDTH
-      const scaleY = height / WORLD_HEIGHT
-
-      for (const interpolated of interpolatedAnimaeRef.current.values()) {
-        const depth = interpolated.depth ?? 0
-
-        // Solo entità sopra la superficie hanno ombre visibili
-        if (depth > -0.5) {
-          const x = interpolated.displayX * scaleX
-          const y = interpolated.displayY * scaleY
-          const baseRadius = (2 + interpolated.size * 1.5) * Math.min(scaleX, scaleY) / 12
-
-          // Shadow offset aumenta con depth (più alto = ombra più lontana)
-          const heightFactor = Math.max(0, depth + 0.5)
-          const shadowOffsetX = 3 * heightFactor * scaleX
-          const shadowOffsetY = 4 * heightFactor * scaleY
-
-          // Shadow è più grande e diffusa per entità più alte
-          const shadowScale = 1 + heightFactor * 0.5
-          const shadowRadius = baseRadius * shadowScale * 1.5
-          const shadowOpacity = 0.3 * (1 - heightFactor * 0.3)
-
-          // Draw shadow
-          ctx.beginPath()
-          ctx.ellipse(
-            x + shadowOffsetX,
-            y + shadowOffsetY,
-            shadowRadius * 1.2,
-            shadowRadius * 0.6,
-            0, 0, Math.PI * 2
-          )
-          ctx.fillStyle = `rgba(0, 0, 10, ${shadowOpacity})`
-          ctx.fill()
-        }
-      }
-    }
+    // Shadows removed for cleaner visual design
 
     // Draw Animae usando le posizioni interpolate e VisualSignature
     if (layerVisibility.animae) {
@@ -2351,7 +2374,9 @@ function executeRenderInstruction(
           ctx.fill()
         } else {
           ctx.strokeStyle = data.color as string
-          ctx.lineWidth = 1
+          ctx.lineWidth = (data.lineWidth as number) || 1
+          ctx.lineCap = 'round'
+          ctx.lineJoin = 'round'
           ctx.stroke()
         }
       }
@@ -2432,45 +2457,8 @@ function drawEnhancedAnima(
   // SHADOW LAYER (3D depth indicator)
   // ========================================
   // L'ombra mostra quanto in alto/basso è l'Anima
-  // Depth positivo = alta nel cielo (ombra più lontana e piccola)
-  // Depth negativo = nelle profondità (ombra vicina e grande)
-  const shadowEnabled = Math.abs(tilt) > 2 || Math.abs(orbit) > 2 // Solo se c'è rotazione 3D
-
-  if (shadowEnabled) {
-    // Calcola offset dell'ombra basato su depth e angolo camera
-    const depthNormalized = animalDepth / 100 // -1 to 1
-    const shadowOffsetBase = 15 + depthNormalized * 25 // Più alta = ombra più distante
-
-    // Direzione ombra basata sulla rotazione camera (luce dall'alto-sinistra)
-    const lightAngle = Math.PI * 0.75 - (orbit * Math.PI / 180) * 0.3
-    const shadowOffsetX = Math.cos(lightAngle) * shadowOffsetBase * Math.abs(Math.sin(tilt * Math.PI / 180))
-    const shadowOffsetY = Math.abs(shadowOffsetBase) * (0.5 + Math.abs(Math.sin(tilt * Math.PI / 180)) * 0.5)
-
-    // Dimensione ombra: più alta l'Anima, più piccola e sfumata l'ombra
-    const shadowScale = Math.max(0.3, 1 - depthNormalized * 0.5)
-    const shadowRadius = radius * shadowScale * 1.2
-    const shadowOpacity = Math.max(0.05, 0.25 - depthNormalized * 0.15)
-
-    // Posizione ombra sul "pavimento"
-    const shadowX = x + shadowOffsetX
-    const shadowY = y + shadowOffsetY
-
-    // Disegna ombra come ellisse sfumata
-    ctx.save()
-    ctx.translate(shadowX, shadowY)
-    ctx.scale(1, 0.4) // Schiaccia verticalmente per effetto prospettiva
-
-    const shadowGradient = ctx.createRadialGradient(0, 0, 0, 0, 0, shadowRadius * 1.5)
-    shadowGradient.addColorStop(0, `rgba(0, 0, 0, ${shadowOpacity})`)
-    shadowGradient.addColorStop(0.5, `rgba(0, 0, 0, ${shadowOpacity * 0.5})`)
-    shadowGradient.addColorStop(1, 'rgba(0, 0, 0, 0)')
-
-    ctx.beginPath()
-    ctx.arc(0, 0, shadowRadius * 1.5, 0, Math.PI * 2)
-    ctx.fillStyle = shadowGradient
-    ctx.fill()
-    ctx.restore()
-  }
+  // SHADOWS DISABLED - they create visual noise without adding clarity
+  // Cleaner design: animae are colorful glowing entities, no ground shadows needed
 
   // ========================================
   // AURA LAYER (if present)
@@ -3362,14 +3350,12 @@ function drawResource(
 
   const visual = resource.visual
 
-  // Base size based on quantity - visible but not dominant
-  // Optimized for streaming: must be visible even at low resolution
+  // Base size - SMALL and subtle, resources are background indicators not protagonists
   const quantityRatio = resource.quantity / resource.maxQuantity
-  const baseSize = 3 + quantityRatio * 4 // 3-7 base units (increased)
+  const baseSize = 2 + quantityRatio * 2 // 2-4 base units (SMALL)
   const scale = Math.min(scaleX, scaleY)
-  // Larger resources for stream visibility - approximately 10-18 pixels
-  // Apply depthScale for 3D projection
-  const size = Math.max(10, baseSize * visual.scale * scale * 0.08 * depthScale)
+  // Small resources - approximately 4-8 pixels, subtle indicators
+  const size = Math.max(4, baseSize * visual.scale * scale * 0.05 * depthScale)
 
   // Pulse basato sulla CATEGORIA (emergente dalla fisica)
   // Organic: pulsazione lenta perché rigenera
@@ -3384,9 +3370,9 @@ function drawResource(
     pulse = 1 + Math.sin(time * visual.pulseRate) * 0.03 // Minimo per inorganico
   }
 
-  // Opacity basata su depth - risorse semi-trasparenti per non coprire Animae
-  const baseOpacity = 0.7 // Risorse sempre un po' trasparenti
-  const depthOpacity = baseOpacity * (resource.depth === 0 ? 1 : (resource.depth > 0 ? 0.8 : 0.6))
+  // Opacity - risorse MOLTO trasparenti, sono indicatori non protagonisti
+  const baseOpacity = 0.4 // Very transparent - background elements
+  const depthOpacity = baseOpacity * (resource.depth === 0 ? 1 : (resource.depth > 0 ? 0.7 : 0.5))
 
   // COLORI DISTINTIVI PER CATEGORIA (overlay sul colore base dalla fisica)
   const categoryColors = {
@@ -3399,11 +3385,8 @@ function drawResource(
   ctx.save()
   ctx.translate(x, y)
 
-  // OMBRA - dà effetto 3D materiale (Animae non hanno ombra)
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.4)'
-  ctx.shadowBlur = 3
-  ctx.shadowOffsetX = 1
-  ctx.shadowOffsetY = 2
+  // NO SHADOWS - cleaner look, resources are subtle indicators
+  // Shadows were creating visual noise and confusion
 
   // FORMA PRINCIPALE con colori dalla fisica + influenza categoria
   ctx.beginPath()
@@ -3556,112 +3539,68 @@ function drawResourceShape(
   time: number,
   resourceType: string
 ) {
+  // SIMPLIFIED SHAPES - clean, minimal, not distracting
+  // Resources are background indicators, not the main show
   switch (shape) {
     case 'blob':
-      // Forma organica ondulante
-      const blobPoints = 8
-      for (let i = 0; i <= blobPoints; i++) {
-        const angle = (i / blobPoints) * Math.PI * 2
-        const wobble = 1 + Math.sin(angle * 3 + time * 0.5) * 0.15
-        const r = size * wobble
-        if (i === 0) {
-          ctx.moveTo(Math.cos(angle) * r, Math.sin(angle) * r)
-        } else {
-          ctx.lineTo(Math.cos(angle) * r, Math.sin(angle) * r)
-        }
-      }
-      ctx.closePath()
+    case 'drop':
+      // Simple soft circle for organic resources
+      ctx.arc(0, 0, size, 0, Math.PI * 2)
       break
 
     case 'crystal':
-      // Forma cristallina sfaccettata
-      const facets = 6
-      for (let i = 0; i < facets; i++) {
-        const angle = (i / facets) * Math.PI * 2 - Math.PI / 2
-        const r = i % 2 === 0 ? size : size * 0.6
-        if (i === 0) {
-          ctx.moveTo(Math.cos(angle) * r, Math.sin(angle) * r)
-        } else {
-          ctx.lineTo(Math.cos(angle) * r, Math.sin(angle) * r)
-        }
-      }
-      ctx.closePath()
-      break
-
-    case 'drop':
-      // Goccia
+      // Simple diamond for crystals
       ctx.moveTo(0, -size)
-      ctx.quadraticCurveTo(size, 0, 0, size)
-      ctx.quadraticCurveTo(-size, 0, 0, -size)
+      ctx.lineTo(size * 0.7, 0)
+      ctx.lineTo(0, size)
+      ctx.lineTo(-size * 0.7, 0)
       ctx.closePath()
       break
 
     case 'rock':
-      // Roccia irregolare
-      const rockPoints = 5
-      for (let i = 0; i <= rockPoints; i++) {
-        const angle = (i / rockPoints) * Math.PI * 2
-        const irregularity = 0.7 + (Math.sin(angle * 7) * 0.3)
-        const r = size * irregularity
+      // Simple hexagon for rocks - clean, not irregular
+      const sides = 6
+      for (let i = 0; i < sides; i++) {
+        const angle = (i / sides) * Math.PI * 2 - Math.PI / 2
         if (i === 0) {
-          ctx.moveTo(Math.cos(angle) * r, Math.sin(angle) * r)
+          ctx.moveTo(Math.cos(angle) * size, Math.sin(angle) * size)
         } else {
-          ctx.lineTo(Math.cos(angle) * r, Math.sin(angle) * r)
+          ctx.lineTo(Math.cos(angle) * size, Math.sin(angle) * size)
         }
       }
       ctx.closePath()
       break
 
     case 'swirl':
-      // Spirale (dreamEssence)
+    case 'void':
+      // Simple circle with slight glow effect
       ctx.arc(0, 0, size, 0, Math.PI * 2)
-      // Aggiungi spirale interna
-      ctx.moveTo(size * 0.3, 0)
-      for (let i = 0; i <= 20; i++) {
-        const angle = (i / 20) * Math.PI * 4 + time
-        const r = size * 0.3 * (1 - i / 20)
-        ctx.lineTo(Math.cos(angle) * r, Math.sin(angle) * r)
-      }
       break
 
     case 'star':
-      // Stella (crystalEnergy)
-      const starPoints = 5
-      const innerRadius = size * 0.4
-      for (let i = 0; i < starPoints * 2; i++) {
-        const angle = (i / (starPoints * 2)) * Math.PI * 2 - Math.PI / 2
-        const r = i % 2 === 0 ? size : innerRadius
-        if (i === 0) {
-          ctx.moveTo(Math.cos(angle) * r, Math.sin(angle) * r)
-        } else {
-          ctx.lineTo(Math.cos(angle) * r, Math.sin(angle) * r)
-        }
-      }
+      // Simple 4-point star - clean and recognizable
+      ctx.moveTo(0, -size)
+      ctx.lineTo(size * 0.3, -size * 0.3)
+      ctx.lineTo(size, 0)
+      ctx.lineTo(size * 0.3, size * 0.3)
+      ctx.lineTo(0, size)
+      ctx.lineTo(-size * 0.3, size * 0.3)
+      ctx.lineTo(-size, 0)
+      ctx.lineTo(-size * 0.3, -size * 0.3)
       ctx.closePath()
       break
 
-    case 'void':
-      // Buco nero / vuoto (voidMatter)
-      const voidPulse = 1 + Math.sin(time * 3) * 0.1
-      ctx.arc(0, 0, size * voidPulse, 0, Math.PI * 2)
-      // Anello esterno
-      ctx.moveTo(size * 1.3, 0)
-      ctx.arc(0, 0, size * 1.3, 0, Math.PI * 2, true)
-      break
-
     case 'hourglass':
-      // Clessidra (timeSand)
-      ctx.moveTo(-size * 0.5, -size)
-      ctx.lineTo(size * 0.5, -size)
-      ctx.lineTo(0, 0)
-      ctx.lineTo(size * 0.5, size)
-      ctx.lineTo(-size * 0.5, size)
-      ctx.lineTo(0, 0)
+      // Simple triangle pair
+      ctx.moveTo(0, -size)
+      ctx.lineTo(size * 0.6, 0)
+      ctx.lineTo(0, size)
+      ctx.lineTo(-size * 0.6, 0)
       ctx.closePath()
       break
 
     default:
-      // Cerchio default
+      // Simple circle - clean default
       ctx.arc(0, 0, size, 0, Math.PI * 2)
   }
 }
