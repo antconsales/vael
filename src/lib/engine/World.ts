@@ -80,6 +80,7 @@ import {
   spawnResourceOfType,
   getTotalResourceForce,
   findResourcesNearby,
+  findNearestResource,
 } from './Resources'
 import {
   updatePhysics,
@@ -638,7 +639,7 @@ export async function tick(world: WorldType): Promise<{ world: WorldType; events
     // Se ha fame e può mangiare, cerca cibo vicino
     const hunger = updatedAnima.metabolism?.hunger || 0
     if (hunger > 0.3 && canEat(updatedAnima)) {
-      // Trova risorse commestibili vicine (raggio 3)
+      // Trova risorse commestibili vicine (raggio 3 per mangiare)
       const nearbyResources = findResourcesNearby(
         resources,
         updatedAnima.position,
@@ -669,6 +670,44 @@ export async function tick(world: WorldType): Promise<{ world: WorldType; events
             } else {
               // Rimuovi risorsa esaurita
               resources.splice(resourceIndex, 1)
+            }
+          }
+        }
+      } else if (hunger > 0.5) {
+        // === FOOD SEEKING: Se molto affamata e niente vicino, cerca cibo lontano ===
+        // Trova la risorsa più vicina in un raggio più ampio (25 unità)
+        const nearestFood = findNearestResource(
+          resources,
+          updatedAnima.position,
+          preferredFood.length > 0 ? preferredFood : undefined,
+          updatedAnima.position.z
+        )
+
+        if (nearestFood) {
+          // Calcola direzione verso il cibo
+          const dx = nearestFood.position.x - updatedAnima.position.x
+          const dy = nearestFood.position.y - updatedAnima.position.y
+          const dist = Math.sqrt(dx * dx + dy * dy)
+
+          // Se il cibo è entro 25 unità, muoviti verso di esso
+          if (dist > 3 && dist < 25) {
+            // Forza proporzionale alla fame (0.5-1.0 fame -> 0.3-0.8 forza)
+            const seekForce = 0.3 + (hunger - 0.5) * 1.0
+            const normalizedDx = dx / dist
+            const normalizedDy = dy / dist
+
+            // Applica velocità verso il cibo
+            updatedAnima = {
+              ...updatedAnima,
+              physics: {
+                ...updatedAnima.physics,
+                velocity: {
+                  ...updatedAnima.physics.velocity,
+                  x: updatedAnima.physics.velocity.x + normalizedDx * seekForce,
+                  y: updatedAnima.physics.velocity.y + normalizedDy * seekForce,
+                },
+              },
+              state: 'seeking',  // Stato visivo
             }
           }
         }

@@ -178,17 +178,18 @@ export class EmergentAudio {
   }
 
   private getEmotionTiming(emotion: string): { attack: number; release: number } {
+    // Tempi MOLTO più lunghi per suoni ambient, tipo pad
     const timings: Record<string, { attack: number; release: number }> = {
-      joyful: { attack: 0.02, release: 0.3 },
-      peaceful: { attack: 0.1, release: 1.0 },
-      curious: { attack: 0.05, release: 0.4 },
-      anxious: { attack: 0.01, release: 0.2 },
-      lonely: { attack: 0.2, release: 1.5 },
-      angry: { attack: 0.005, release: 0.15 },
-      creative: { attack: 0.08, release: 0.8 },
-      affectionate: { attack: 0.1, release: 0.7 },
+      joyful: { attack: 1.5, release: 3.0 },      // Era 0.02/0.3
+      peaceful: { attack: 2.5, release: 5.0 },    // Era 0.1/1.0
+      curious: { attack: 1.0, release: 2.5 },     // Era 0.05/0.4
+      anxious: { attack: 0.8, release: 2.0 },     // Era 0.01/0.2
+      lonely: { attack: 3.0, release: 6.0 },      // Era 0.2/1.5
+      angry: { attack: 0.5, release: 1.5 },       // Era 0.005/0.15
+      creative: { attack: 2.0, release: 4.0 },    // Era 0.08/0.8
+      affectionate: { attack: 2.0, release: 4.5 },// Era 0.1/0.7
     }
-    return timings[emotion] || { attack: 0.05, release: 0.5 }
+    return timings[emotion] || { attack: 1.5, release: 3.5 }
   }
 
   /**
@@ -287,10 +288,12 @@ export class EmergentAudio {
     // Panning stereo basato su posizione
     panner.pan.value = (anima.position.x / this.worldWidth) * 2 - 1
 
-    // Inviluppo
+    // Inviluppo - molto morbido tipo pad
     const now = this.ctx.currentTime
-    gain.gain.setValueAtTime(0, now)
-    gain.gain.linearRampToValueAtTime(0.1, now + profile.attackTime)
+    const peakVolume = 0.04  // Era 0.1, più soft
+    gain.gain.setValueAtTime(0.001, now)  // Evita click iniziale
+    gain.gain.exponentialRampToValueAtTime(peakVolume, now + profile.attackTime)
+    gain.gain.setValueAtTime(peakVolume * 0.8, now + profile.attackTime + 0.5)  // Piccolo sustain
     gain.gain.exponentialRampToValueAtTime(0.001, now + profile.attackTime + profile.releaseTime)
 
     // Connetti

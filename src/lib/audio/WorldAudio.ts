@@ -115,6 +115,11 @@ export class WorldAudio {
   private currentVolume = 0.4
   private lastWorldState: WorldState | null = null
 
+  // Voice tracking - per voci evolute piacevoli
+  private activeVoiceCount = 0
+  private lastVoiceTime = 0
+  private voiceCooldowns = new Map<string, number>()
+
   // Timing
   private updateInterval: number | null = null
   private noiseBuffer: AudioBuffer | null = null
@@ -542,26 +547,37 @@ export class WorldAudio {
 
     const now = this.ctx.currentTime
 
-    // Gentle pad swell - come un respiro che nasce
-    // Frequenza molto bassa, fade lentissimo
-    const osc = this.ctx.createOscillator()
-    const gain = this.ctx.createGain()
+    // Warm layered pad swell - like a gentle breath emerging
+    // Multiple detuned oscillators for rich, organic sound
+    const frequencies = [130.81, 196.00, 261.63]  // C3, G3, C4 - peaceful chord
 
-    osc.type = 'sine'
-    // Frequenza bassa (110 Hz) - caldo e profondo
-    osc.frequency.value = 110 + Math.random() * 20
+    frequencies.forEach((freq, i) => {
+      const osc = this.ctx!.createOscillator()
+      const osc2 = this.ctx!.createOscillator()  // Detuned layer
+      const gain = this.ctx!.createGain()
 
-    // Fade in lento (2 sec), hold, fade out lento (3 sec)
-    gain.gain.setValueAtTime(0, now)
-    gain.gain.linearRampToValueAtTime(0.15, now + 2) // Increased from 0.04 for audibility
-    gain.gain.setValueAtTime(0.15, now + 3)
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 6)
+      osc.type = 'sine'
+      osc2.type = 'sine'
+      osc.frequency.value = freq
+      osc2.frequency.value = freq * 1.003  // Slight detune for warmth
 
-    osc.connect(gain)
-    gain.connect(this.layers.events)
+      // Very slow envelope - 3s attack, 2s sustain, 4s release
+      const vol = 0.04 / (i + 1)
+      const delay = i * 0.5  // Staggered entry
+      gain.gain.setValueAtTime(0, now + delay)
+      gain.gain.linearRampToValueAtTime(vol, now + delay + 3)
+      gain.gain.setValueAtTime(vol, now + delay + 5)
+      gain.gain.exponentialRampToValueAtTime(0.001, now + delay + 9)
 
-    osc.start(now)
-    osc.stop(now + 7)
+      osc.connect(gain)
+      osc2.connect(gain)
+      gain.connect(this.layers!.events)
+
+      osc.start(now + delay)
+      osc2.start(now + delay)
+      osc.stop(now + delay + 10)
+      osc2.stop(now + delay + 10)
+    })
   }
 
   playDeath(position: { x: number; y: number }) {
@@ -569,24 +585,39 @@ export class WorldAudio {
 
     const now = this.ctx.currentTime
 
-    // Soft fading drone - come un sospiro che svanisce
-    const osc = this.ctx.createOscillator()
-    const gain = this.ctx.createGain()
+    // Gentle descending pad - like a peaceful sigh fading away
+    // Layered minor chord that slowly descends
+    const frequencies = [110, 130.81, 164.81]  // A2, C3, E3 - soft minor
 
-    osc.type = 'sine'
-    // Frequenza molto bassa, scende ancora più giù
-    osc.frequency.setValueAtTime(80, now)
-    osc.frequency.exponentialRampToValueAtTime(40, now + 4)
+    frequencies.forEach((freq, i) => {
+      const osc = this.ctx!.createOscillator()
+      const osc2 = this.ctx!.createOscillator()
+      const gain = this.ctx!.createGain()
 
-    // Volume increased for audibility
-    gain.gain.setValueAtTime(0.12, now)
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 5)
+      osc.type = 'sine'
+      osc2.type = 'sine'
 
-    osc.connect(gain)
-    gain.connect(this.layers.events)
+      // Start at frequency, slowly descend
+      osc.frequency.setValueAtTime(freq, now)
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.7, now + 8)
+      osc2.frequency.setValueAtTime(freq * 1.002, now)
+      osc2.frequency.exponentialRampToValueAtTime(freq * 0.7 * 1.002, now + 8)
 
-    osc.start(now)
-    osc.stop(now + 6)
+      // Slow fade out - 1s attack, then long 7s release
+      const vol = 0.035 / (i + 1)
+      gain.gain.setValueAtTime(0, now)
+      gain.gain.linearRampToValueAtTime(vol, now + 1)
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 8)
+
+      osc.connect(gain)
+      osc2.connect(gain)
+      gain.connect(this.layers!.events)
+
+      osc.start(now)
+      osc2.start(now)
+      osc.stop(now + 9)
+      osc2.stop(now + 9)
+    })
   }
 
   playDiscovery(position: { x: number; y: number }) {
@@ -594,25 +625,37 @@ export class WorldAudio {
 
     const now = this.ctx.currentTime
 
-    // Subtle shimmer - appena percettibile, come un brillio lontano
-    // Frequenze più alte ma MOLTO più soft e lente
-    const osc = this.ctx.createOscillator()
-    const gain = this.ctx.createGain()
+    // Gentle ascending shimmer - like light slowly appearing
+    // Pentatonic arpeggio that fades in very slowly
+    const frequencies = [261.63, 329.63, 392.00, 523.25]  // C4, E4, G4, C5 - major
 
-    osc.type = 'sine'
-    // Frequenza media-bassa con leggera variazione
-    osc.frequency.value = 220 + Math.random() * 40
+    frequencies.forEach((freq, i) => {
+      const osc = this.ctx!.createOscillator()
+      const osc2 = this.ctx!.createOscillator()
+      const gain = this.ctx!.createGain()
 
-    // Fade in lento, volume increased for audibility
-    gain.gain.setValueAtTime(0, now)
-    gain.gain.linearRampToValueAtTime(0.1, now + 0.5) // Increased from 0.02
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 2)
+      osc.type = 'sine'
+      osc2.type = 'sine'
+      osc.frequency.value = freq
+      osc2.frequency.value = freq * 0.998  // Slight detune
 
-    osc.connect(gain)
-    gain.connect(this.layers.events)
+      // Staggered gentle entry - each note fades in slowly
+      const delay = i * 0.8
+      const vol = 0.025 / (i + 1)
+      gain.gain.setValueAtTime(0, now + delay)
+      gain.gain.linearRampToValueAtTime(vol, now + delay + 2)
+      gain.gain.setValueAtTime(vol, now + delay + 3)
+      gain.gain.exponentialRampToValueAtTime(0.001, now + delay + 6)
 
-    osc.start(now)
-    osc.stop(now + 2.5)
+      osc.connect(gain)
+      osc2.connect(gain)
+      gain.connect(this.layers!.events)
+
+      osc.start(now + delay)
+      osc2.start(now + delay)
+      osc.stop(now + delay + 7)
+      osc2.stop(now + delay + 7)
+    })
   }
 
   playTranscendence(position: { x: number; y: number }) {
@@ -620,30 +663,38 @@ export class WorldAudio {
 
     const now = this.ctx.currentTime
 
-    // Evento raro - può essere più presente ma sempre ambient
-    // Accordo armonico che emerge lentamente
-    const harmonics = [1, 2, 3, 4, 5] // Serie armonica naturale
+    // Majestic, slow-building harmonic series - like dawn breaking
+    // Natural overtone series for pure, celestial sound
+    const baseFreq = 65.41  // C2 - deep foundation
+    const harmonics = [1, 2, 3, 4, 5, 6]
+
     harmonics.forEach((harmonic, i) => {
       const osc = this.ctx!.createOscillator()
+      const osc2 = this.ctx!.createOscillator()  // Detuned layer
       const gain = this.ctx!.createGain()
 
       osc.type = 'sine'
-      // Base frequency bassa (55 Hz = La0)
-      const baseFreq = 55 * harmonic
-      osc.frequency.value = baseFreq
+      osc2.type = 'sine'
+      const freq = baseFreq * harmonic
+      osc.frequency.value = freq
+      osc2.frequency.value = freq * 1.002  // Warm detuning
 
-      // Staggered fade in per effetto corale - increased volume for audibility
-      const startDelay = i * 0.8
+      // Very slow staggered entry - like a choir joining in
+      const startDelay = i * 1.5
+      const vol = 0.05 / Math.sqrt(harmonic)  // Higher harmonics quieter
       gain.gain.setValueAtTime(0, now + startDelay)
-      gain.gain.linearRampToValueAtTime(0.12 / harmonic, now + startDelay + 2)
-      gain.gain.setValueAtTime(0.12 / harmonic, now + startDelay + 4)
-      gain.gain.exponentialRampToValueAtTime(0.001, now + startDelay + 8)
+      gain.gain.linearRampToValueAtTime(vol, now + startDelay + 4)
+      gain.gain.setValueAtTime(vol, now + startDelay + 8)
+      gain.gain.exponentialRampToValueAtTime(0.001, now + startDelay + 15)
 
       osc.connect(gain)
+      osc2.connect(gain)
       gain.connect(this.layers!.events)
 
       osc.start(now + startDelay)
-      osc.stop(now + startDelay + 9)
+      osc2.start(now + startDelay)
+      osc.stop(now + startDelay + 16)
+      osc2.stop(now + startDelay + 16)
     })
   }
 
@@ -749,21 +800,50 @@ export class WorldAudio {
 
   /**
    * Processa le vocalizzazioni evolute delle Animae.
-   * I suoni NON sono programmati - emergono dalla rete neurale!
-   *
-   * @param voices Array di AnimaVoice con i segnali neurali
+   * Solo 1-2 voci alla volta, con lunghi cooldown.
    */
   processEvolvedVoices(voices: AnimaVoice[]) {
-    if (!this.ctx || !this.layers) return
+    if (!this.ctx || !this.layers || voices.length === 0) return
 
-    // Processa ogni voce che ha segnali abbastanza forti
-    for (const voice of voices) {
-      synthesizeAnimaVoice(this.ctx, this.layers.voices, voice)
-    }
+    // Massimo 2 voci attive contemporaneamente
+    if (this.activeVoiceCount >= 2) return
+
+    // Cooldown globale tra voci: 12 secondi
+    const now = Date.now()
+    if (now - this.lastVoiceTime < 12000) return
+
+    // Trova le animae con segnali più forti
+    const sorted = [...voices].sort((a, b) => {
+      const strengthA = Math.abs(a.signals.signal1) + Math.abs(a.signals.signal2) +
+                        Math.abs(a.signals.signal3) + Math.abs(a.signals.signal4)
+      const strengthB = Math.abs(b.signals.signal1) + Math.abs(b.signals.signal2) +
+                        Math.abs(b.signals.signal3) + Math.abs(b.signals.signal4)
+      return strengthB - strengthA
+    })
+
+    // Solo se il segnale è abbastanza forte (soglia alta)
+    const candidate = sorted[0]
+    const strength = Math.abs(candidate.signals.signal1) + Math.abs(candidate.signals.signal2) +
+                     Math.abs(candidate.signals.signal3) + Math.abs(candidate.signals.signal4)
+
+    if (strength < 2.5) return  // Soglia alta - solo animae molto "attive"
+
+    // Cooldown per anima specifica: 30 secondi
+    const lastAnima = this.voiceCooldowns.get(candidate.animaId) || 0
+    if (now - lastAnima < 30000) return
+
+    this.playEvolvedVoice(
+      candidate.animaId,
+      candidate.position,
+      candidate.hue,
+      candidate.generation,
+      candidate.signals
+    )
   }
 
   /**
-   * Fa vocalizzare una singola Anima basandosi sui suoi segnali neurali.
+   * Fa vocalizzare una singola Anima con un pad morbido e piacevole.
+   * Niente bip - solo toni caldi e avvolgenti.
    */
   playEvolvedVoice(
     animaId: string,
@@ -774,15 +854,96 @@ export class WorldAudio {
   ) {
     if (!this.ctx || !this.layers) return
 
-    const voice: AnimaVoice = {
-      animaId,
-      position,
-      hue,
-      generation,
-      signals,
+    const now = this.ctx.currentTime
+    this.lastVoiceTime = Date.now()
+    this.voiceCooldowns.set(animaId, Date.now())
+    this.activeVoiceCount++
+
+    // Scala pentatonica per armonia garantita
+    const pentatonic = [130.81, 146.83, 164.81, 196.00, 220.00, 261.63, 293.66, 329.63]
+
+    // Scegli nota base dal segnale (mappato alla scala)
+    const noteIndex = Math.floor(((signals.signal1 + 1) / 2) * (pentatonic.length - 1))
+    const baseFreq = pentatonic[Math.max(0, Math.min(noteIndex, pentatonic.length - 1))]
+
+    // Durata lunga: 5-10 secondi
+    const duration = 5 + ((signals.signal2 + 1) / 2) * 5
+
+    // Volume molto basso
+    const volume = 0.025 + ((signals.signal3 + 1) / 2) * 0.02  // 0.025 - 0.045
+
+    // Crea pad stratificato con 3 oscillatori detuned
+    const detunes = [0, -8, 8]  // cents
+    const gains: GainNode[] = []
+    const oscs: OscillatorNode[] = []
+
+    detunes.forEach((detune, i) => {
+      const osc = this.ctx!.createOscillator()
+      const gain = this.ctx!.createGain()
+
+      osc.type = 'sine'
+      osc.frequency.value = baseFreq
+      osc.detune.value = detune + (hue / 360) * 4 - 2  // Hue aggiunge carattere
+
+      // Volume scalato per layer
+      const layerVol = volume * (i === 0 ? 1 : 0.5)
+
+      // Envelope lentissimo: 40% attack, 20% sustain, 40% release
+      const attackEnd = duration * 0.4
+      const sustainEnd = duration * 0.6
+
+      gain.gain.setValueAtTime(0, now)
+      gain.gain.linearRampToValueAtTime(layerVol, now + attackEnd)
+      gain.gain.setValueAtTime(layerVol, now + sustainEnd)
+      gain.gain.exponentialRampToValueAtTime(0.001, now + duration)
+
+      osc.connect(gain)
+      gain.connect(this.layers!.chorus)  // Usa il layer chorus per blend naturale
+
+      osc.start(now)
+      osc.stop(now + duration + 0.5)
+
+      oscs.push(osc)
+      gains.push(gain)
+    })
+
+    // LFO molto lento per tremolo sottile
+    const lfo = this.ctx.createOscillator()
+    const lfoGain = this.ctx.createGain()
+
+    lfo.type = 'sine'
+    lfo.frequency.value = 0.15 + ((signals.signal4 + 1) / 2) * 0.2  // 0.15-0.35 Hz
+    lfoGain.gain.value = 0.1  // Modulazione sottile
+
+    lfo.connect(lfoGain)
+    gains.forEach(g => lfoGain.connect(g.gain))
+
+    lfo.start(now)
+    lfo.stop(now + duration + 0.5)
+
+    // Generazioni alte: aggiungi armonica superiore molto soft
+    if (generation > 10) {
+      const harmonic = this.ctx.createOscillator()
+      const harmonicGain = this.ctx.createGain()
+
+      harmonic.type = 'sine'
+      harmonic.frequency.value = baseFreq * 2  // Ottava sopra
+
+      harmonicGain.gain.setValueAtTime(0, now)
+      harmonicGain.gain.linearRampToValueAtTime(volume * 0.15, now + duration * 0.4)
+      harmonicGain.gain.exponentialRampToValueAtTime(0.001, now + duration)
+
+      harmonic.connect(harmonicGain)
+      harmonicGain.connect(this.layers!.chorus)
+
+      harmonic.start(now)
+      harmonic.stop(now + duration + 0.5)
     }
 
-    synthesizeAnimaVoice(this.ctx, this.layers.voices, voice)
+    // Riduci contatore dopo che il suono finisce
+    setTimeout(() => {
+      this.activeVoiceCount = Math.max(0, this.activeVoiceCount - 1)
+    }, duration * 1000 + 1000)
   }
 
   // ============================================================================

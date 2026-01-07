@@ -125,13 +125,16 @@ export function useAudio() {
       oscillator.type = 'sine'
       oscillator.frequency.setValueAtTime(freq * (Math.random() * 0.1 + 0.95), ctx.currentTime)
 
+      // Envelope molto più lungo - 10 secondi totali
       const now = ctx.currentTime
-      gainNode.gain.setValueAtTime(0, now)
-      gainNode.gain.linearRampToValueAtTime(0.03 * state.volume, now + 0.5)
-      gainNode.gain.linearRampToValueAtTime(0, now + 2)
+      const duration = 10
+      gainNode.gain.setValueAtTime(0.001, now)
+      gainNode.gain.exponentialRampToValueAtTime(0.02 * state.volume, now + 3)  // 3s attack
+      gainNode.gain.setValueAtTime(0.015 * state.volume, now + 5)  // sustain
+      gainNode.gain.exponentialRampToValueAtTime(0.001, now + duration)  // 5s release
 
       oscillator.start(now)
-      oscillator.stop(now + 2)
+      oscillator.stop(now + duration + 0.1)
     }
 
     // Play ambient note every 5-10 seconds (intervallo fisso per evitare drift)
@@ -182,8 +185,8 @@ export function useAudio() {
     }
   }, [])
 
-  // Play a simple tone
-  const playTone = useCallback((frequency: number, duration: number = 0.2, gain: number = 0.1) => {
+  // Play a simple tone - ora con durate molto più lunghe per suoni ambient
+  const playTone = useCallback((frequency: number, duration: number = 3.0, gain: number = 0.04) => {
     const ctx = audioContextRef.current
     if (!ctx || !state.enabled) return
 
@@ -196,42 +199,42 @@ export function useAudio() {
     oscillator.type = 'sine'
     oscillator.frequency.setValueAtTime(frequency, ctx.currentTime)
 
-    // Envelope ADSR semplice
+    // Envelope molto lento per pad-like sound
     const now = ctx.currentTime
-    const attackTime = 0.02
-    const decayTime = 0.1
-    const sustainLevel = gain * state.volume * 0.5
-    const releaseTime = 0.1
+    const attackTime = duration * 0.35  // 35% attack
+    const sustainTime = duration * 0.3   // 30% sustain
+    const releaseTime = duration * 0.35  // 35% release
+    const peakLevel = gain * state.volume * 0.3  // Volume ridotto
+    const sustainLevel = peakLevel * 0.7
 
-    gainNode.gain.setValueAtTime(0, now)
-    gainNode.gain.linearRampToValueAtTime(gain * state.volume, now + attackTime)
-    gainNode.gain.linearRampToValueAtTime(sustainLevel, now + attackTime + decayTime)
-    gainNode.gain.setValueAtTime(sustainLevel, now + duration - releaseTime)
-    gainNode.gain.linearRampToValueAtTime(0, now + duration)
+    gainNode.gain.setValueAtTime(0.001, now)  // Evita click
+    gainNode.gain.exponentialRampToValueAtTime(peakLevel, now + attackTime)
+    gainNode.gain.setValueAtTime(sustainLevel, now + attackTime + sustainTime)
+    gainNode.gain.exponentialRampToValueAtTime(0.001, now + duration)
 
     oscillator.start(now)
-    oscillator.stop(now + duration)
+    oscillator.stop(now + duration + 0.1)
   }, [state.enabled, state.volume])
 
-  // Play event sound
+  // Play event sound - durate lunghe, tipo pad
   const playEventSound = useCallback((event: SoundEvent, customFrequency?: number) => {
     if (!state.enabled) return
 
     const frequencies = customFrequency ? [customFrequency] : EVENT_FREQUENCIES[event]
     if (!frequencies) return
 
-    // Suona ogni frequenza in sequenza con leggero delay
+    // Suona ogni frequenza in sequenza con delay lungo - come un accordo che emerge
     frequencies.forEach((freq, i) => {
       setTimeout(() => {
-        playTone(freq, 0.15 + i * 0.05, 0.15)
-      }, i * 80)
+        playTone(freq, 4.0 + i * 1.0, 0.03)  // Era 0.15s, ora 4-7 secondi
+      }, i * 800)  // Era 80ms, ora 800ms tra note
     })
   }, [state.enabled, playTone])
 
-  // Play glyph sound (basato sulla frequenza del glifo)
+  // Play glyph sound (basato sulla frequenza del glifo) - lungo e morbido
   const playGlyphSound = useCallback((frequency: number) => {
     if (!state.enabled) return
-    playTone(frequency, 0.3, 0.2)
+    playTone(frequency, 5.0, 0.03)  // Era 0.3s, ora 5 secondi
   }, [state.enabled, playTone])
 
   // ============================================================================
@@ -390,7 +393,7 @@ export function useAudio() {
   // SPECIAL SOUNDS
   // ============================================================================
 
-  // Play era change fanfare
+  // Play era change fanfare - maestoso e lento
   const playEraChangeFanfare = useCallback((eraNumber: number) => {
     if (!state.enabled) return
 
@@ -399,12 +402,12 @@ export function useAudio() {
 
     frequencies.forEach((freq, i) => {
       setTimeout(() => {
-        playTone(freq, 0.4, 0.2)
-      }, i * 150)
+        playTone(freq, 6.0, 0.04)  // Era 0.4s, ora 6 secondi
+      }, i * 1500)  // Era 150ms, ora 1.5 secondi tra note
     })
   }, [state.enabled, playTone])
 
-  // Play pattern detection sound
+  // Play pattern detection sound - lungo e morbido
   const playPatternDetected = useCallback((patternType: string) => {
     if (!state.enabled) return
 
@@ -425,8 +428,8 @@ export function useAudio() {
 
     frequencies.forEach((freq, i) => {
       setTimeout(() => {
-        playTone(freq, 0.2, 0.15)
-      }, i * 100)
+        playTone(freq, 5.0, 0.03)  // Era 0.2s, ora 5 secondi
+      }, i * 1000)  // Era 100ms, ora 1 secondo tra note
     })
   }, [state.enabled, playTone])
 

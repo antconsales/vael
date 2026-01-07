@@ -279,16 +279,21 @@ export function playSound(
   oscillator.connect(gainNode)
   gainNode.connect(masterGain)
 
-  // === ENVELOPE ===
-  const attackTime = (1 - voice.attackSpeed) * 0.3
-  const decayTime = (1 - voice.decaySpeed) * baseDuration * 0.5
-  const sustainLevel = intensity * 0.7
-  const releaseTime = baseDuration * 0.3
+  // === ENVELOPE - Molto più lento per suoni ambient ===
+  // Attack lungo: 30-50% della durata
+  const attackTime = baseDuration * (0.3 + (1 - voice.attackSpeed) * 0.2)
+  // Sustain: 20% della durata
+  const sustainTime = baseDuration * 0.2
+  // Release: resto della durata
+  const releaseTime = baseDuration - attackTime - sustainTime
+  // Volume basso per blend con ambiente
+  const peakLevel = intensity * 0.15  // Era 1.0, ora 0.15
+  const sustainLevel = peakLevel * 0.7
 
   gainNode.gain.setValueAtTime(0, now)
-  gainNode.gain.linearRampToValueAtTime(intensity, now + attackTime)
-  gainNode.gain.linearRampToValueAtTime(sustainLevel, now + attackTime + decayTime)
-  gainNode.gain.linearRampToValueAtTime(0, now + baseDuration)
+  gainNode.gain.linearRampToValueAtTime(peakLevel, now + attackTime)
+  gainNode.gain.setValueAtTime(sustainLevel, now + attackTime + sustainTime)
+  gainNode.gain.exponentialRampToValueAtTime(0.001, now + baseDuration)
 
   // === MODULAZIONE FREQUENZA ===
   if (voice.frequencyModulation > 0.05) {
@@ -309,9 +314,9 @@ export function playSound(
     harmOsc.frequency.value = voice.baseFrequency * ratio
 
     harmGain.gain.setValueAtTime(0, now)
-    harmGain.gain.linearRampToValueAtTime(amplitude * intensity, now + attackTime)
-    harmGain.gain.linearRampToValueAtTime(amplitude * sustainLevel, now + attackTime + decayTime)
-    harmGain.gain.linearRampToValueAtTime(0, now + baseDuration)
+    harmGain.gain.linearRampToValueAtTime(amplitude * peakLevel, now + attackTime)
+    harmGain.gain.setValueAtTime(amplitude * sustainLevel, now + attackTime + sustainTime)
+    harmGain.gain.exponentialRampToValueAtTime(0.001, now + baseDuration)
 
     harmOsc.connect(harmGain)
     harmGain.connect(masterGain)
@@ -435,15 +440,16 @@ function addNoise(voice: Voice, intensity: number, startTime: number, duration: 
  * Ottiene durata in secondi per tipo di suono
  */
 function getSoundDuration(soundType: SoundType): number {
+  // Durate MOLTO più lunghe per suoni ambient, non bip
   switch (soundType) {
-    case 'pulse': return 0.1
-    case 'chirp': return 0.15
-    case 'tone': return 0.3
-    case 'warble': return 0.4
-    case 'call': return 0.6
-    case 'phrase': return 0.8
-    case 'word': return 1.0
-    default: return 0.2
+    case 'pulse': return 2.0      // Era 0.1 - ora 2 secondi
+    case 'chirp': return 2.5      // Era 0.15 - ora 2.5 secondi
+    case 'tone': return 3.5       // Era 0.3 - ora 3.5 secondi
+    case 'warble': return 4.0     // Era 0.4 - ora 4 secondi
+    case 'call': return 5.0       // Era 0.6 - ora 5 secondi
+    case 'phrase': return 6.0     // Era 0.8 - ora 6 secondi
+    case 'word': return 8.0       // Era 1.0 - ora 8 secondi
+    default: return 3.0           // Era 0.2 - ora 3 secondi
   }
 }
 

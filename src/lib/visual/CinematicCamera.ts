@@ -1,21 +1,15 @@
 /**
- * VAEL - Cinematic Camera System
+ * VAEL - Cinematic Camera System v2
  *
- * Automatic camera director that finds interesting things to look at.
- * Perfect for streaming - creates engaging, dynamic views without manual control.
+ * Rewritten for smooth, contemplative movements.
+ * No more jarring cuts - everything flows like a documentary.
  *
- * FEATURES:
- * - Auto-zoom out for overview every N seconds
- * - Follow interesting events (births, deaths, gatherings)
- * - Smooth transitions between points of interest
- * - Drama detection (finds exciting moments)
- * - Multiple camera modes (overview, follow, event, wander)
- *
- * ARCHITECTURE:
- * - Director: Decides what to focus on
- * - Camera: Handles smooth movement/zoom
- * - Interest Points: Things worth looking at
- * - Transition: Smooth movement between states
+ * PRINCIPLES:
+ * - Slow, deliberate movements
+ * - Long holds on subjects (10-30 seconds)
+ * - Smooth interpolation with single easing pass
+ * - Prefer populated areas over empty space
+ * - Minimal mode switching
  */
 
 // ============================================================================
@@ -25,20 +19,16 @@
 export type CameraMode =
   | 'overview'      // Zoomed out showing whole world
   | 'follow'        // Following a specific Anima
-  | 'event'         // Focused on an event location
-  | 'gathering'     // Watching a group
-  | 'wander'        // Slowly panning around
-  | 'dramatic'      // Fast cuts between action
-  | 'contemplative' // Slow, peaceful movement
+  | 'contemplative' // Slow drift through populated areas
 
 export interface CameraState {
   x: number
   y: number
   zoom: number
   mode: CameraMode
-  targetId: string | null      // ID of followed entity
-  transitionProgress: number   // 0-1, how far through current transition
-  lastModeChange: number       // Tick when mode last changed
+  targetId: string | null
+  transitionProgress: number
+  lastModeChange: number
   momentum: { x: number; y: number }
 }
 
@@ -47,8 +37,8 @@ export interface InterestPoint {
   x: number
   y: number
   type: InterestType
-  priority: number           // 0-1, how interesting
-  duration: number           // How long it remains interesting (ticks)
+  priority: number
+  duration: number
   createdAt: number
   metadata?: Record<string, unknown>
 }
@@ -62,7 +52,7 @@ export type InterestType =
   | 'conflict'
   | 'discovery'
   | 'migration'
-  | 'elder'           // Old/wise Anima
+  | 'elder'
   | 'rare_mutation'
   | 'high_energy'
 
@@ -71,70 +61,44 @@ export interface CameraDirective {
   targetY: number
   targetZoom: number
   mode: CameraMode
-  duration: number     // Ticks to reach target
-  easing: EasingFunction
+  duration: number
   reason: string
 }
 
-export type EasingFunction =
-  | 'linear'
-  | 'easeInOut'
-  | 'easeIn'
-  | 'easeOut'
-  | 'dramatic'    // Fast start, slow end
-  | 'contemplative' // Slow throughout
-
 export interface CameraConfig {
-  // Timing
+  // Timing - much longer durations
   overviewInterval: number       // Ticks between overview shots
   overviewDuration: number       // How long overview lasts
   minFocusDuration: number       // Min ticks on one subject
   maxFocusDuration: number       // Max ticks before switching
 
-  // Movement
-  transitionSpeed: number        // Base speed of camera movement
-  zoomSpeed: number              // Speed of zoom changes
-  smoothing: number              // 0-1, higher = smoother movement
+  // Movement - very smooth
+  smoothingFactor: number        // 0.01-0.05 for ultra smooth
 
   // Zoom levels
   overviewZoom: number
   standardZoom: number
   closeupZoom: number
-  extremeCloseupZoom: number
-
-  // Interest weights
-  birthWeight: number
-  deathWeight: number
-  gatheringWeight: number
-  ritualWeight: number
 
   // Bounds
   worldBounds: { minX: number; minY: number; maxX: number; maxY: number }
 }
 
 // ============================================================================
-// DEFAULT CONFIG
+// CONFIG - Tuned for smooth, contemplative viewing
 // ============================================================================
 
 const DEFAULT_CONFIG: CameraConfig = {
-  overviewInterval: 1200,       // Every ~40 seconds (rare overview)
-  overviewDuration: 120,        // ~4 seconds overview (shorter)
-  minFocusDuration: 200,        // At least 7 seconds on one subject
-  maxFocusDuration: 500,        // At most ~17 seconds before switching
+  overviewInterval: 1800,        // ~60 seconds between overviews
+  overviewDuration: 450,         // ~15 seconds for overview (longer panoramic)
+  minFocusDuration: 300,         // At least 10 seconds on one subject
+  maxFocusDuration: 600,         // Up to 20 seconds before switching
 
-  transitionSpeed: 0.02,        // Smooth transitions
-  zoomSpeed: 0.015,             // Smooth zoom
-  smoothing: 0.88,              // Good smoothing
+  smoothingFactor: 0.012,        // Even smoother interpolation
 
-  overviewZoom: 1.5,            // Nice overview showing clusters
-  standardZoom: 2.5,            // Close enough to see individual Animae
-  closeupZoom: 3.5,             // Good closeup for events
-  extremeCloseupZoom: 5.0,      // For special events
-
-  birthWeight: 0.9,
-  deathWeight: 0.8,
-  gatheringWeight: 0.7,
-  ritualWeight: 1.0,
+  overviewZoom: 0.5,             // Very wide - see entire world patterns
+  standardZoom: 0.85,            // Panoramic - see clusters and movements
+  closeupZoom: 1.2,              // Closer but still contextual
 
   worldBounds: { minX: -100, minY: -100, maxX: 100, maxY: 100 },
 }
@@ -144,22 +108,30 @@ const DEFAULT_CONFIG: CameraConfig = {
 // ============================================================================
 
 let config: CameraConfig = { ...DEFAULT_CONFIG }
+
 let camera: CameraState = {
-  x: 40,  // Start at approximate world center
-  y: 30,
-  zoom: 0.6,
-  mode: 'wander',  // Start in wander mode for immediate movement
+  x: 0,
+  y: 0,
+  zoom: 0.7,  // Start panoramic
+  mode: 'contemplative',
   targetId: null,
   transitionProgress: 1,
   lastModeChange: 0,
   momentum: { x: 0, y: 0 },
 }
 
+// Target state - camera smoothly moves toward this
+let target = {
+  x: 0,
+  y: 0,
+  zoom: 0.7,
+}
+
 let interestPoints: InterestPoint[] = []
-let currentDirective: CameraDirective | null = null
-let directiveStartState: CameraState | null = null
-let ticksSinceOverview = 590  // Start high so first overview happens quickly
+let ticksSinceOverview = 0
+let ticksSinceModeChange = 9999  // Start high so camera finds target immediately
 let isAutoPilot = true
+let currentTick = 0
 
 // ============================================================================
 // CONFIGURATION
@@ -185,9 +157,6 @@ export function isAutoPilotEnabled(): boolean {
 // INTEREST POINTS
 // ============================================================================
 
-/**
- * Register a point of interest for the camera
- */
 export function registerInterest(
   type: InterestType,
   x: number,
@@ -212,10 +181,10 @@ export function registerInterest(
   interestPoints.push(point)
 
   // Limit stored points
-  if (interestPoints.length > 50) {
+  if (interestPoints.length > 30) {
     interestPoints = interestPoints
       .sort((a, b) => b.priority - a.priority)
-      .slice(0, 30)
+      .slice(0, 20)
   }
 
   return point
@@ -223,52 +192,48 @@ export function registerInterest(
 
 function getInterestPriority(type: InterestType, metadata?: Record<string, unknown>): number {
   const basePriority: Record<InterestType, number> = {
-    birth: config.birthWeight,
-    death: config.deathWeight,
-    gathering: config.gatheringWeight,
-    ritual: config.ritualWeight,
-    communication: 0.5,
-    conflict: 0.85,
-    discovery: 0.75,
-    migration: 0.4,
+    birth: 0.7,
+    death: 0.6,
+    gathering: 0.8,
+    ritual: 0.9,
+    communication: 0.4,
+    conflict: 0.7,
+    discovery: 0.8,
+    migration: 0.5,
     elder: 0.6,
-    rare_mutation: 0.95,
+    rare_mutation: 0.85,
     high_energy: 0.5,
   }
 
   let priority = basePriority[type] || 0.5
 
-  // Boost for special cases
   if (metadata) {
-    if (metadata.isFirst) priority += 0.2
-    if (metadata.participants && (metadata.participants as number) > 5) priority += 0.15
-    if (metadata.generation && (metadata.generation as number) > 20) priority += 0.1
+    if (metadata.isFirst) priority += 0.15
+    if (metadata.participants && (metadata.participants as number) > 5) priority += 0.1
   }
 
   return Math.min(1, priority)
 }
 
 function getInterestDuration(type: InterestType): number {
+  // Longer durations for more contemplative viewing
   const durations: Record<InterestType, number> = {
-    birth: 120,
-    death: 90,
-    gathering: 200,
-    ritual: 300,
-    communication: 60,
-    conflict: 150,
-    discovery: 100,
-    migration: 180,
-    elder: 150,
-    rare_mutation: 200,
-    high_energy: 80,
+    birth: 200,
+    death: 150,
+    gathering: 400,
+    ritual: 500,
+    communication: 120,
+    conflict: 250,
+    discovery: 200,
+    migration: 350,
+    elder: 300,
+    rare_mutation: 350,
+    high_energy: 150,
   }
 
-  return durations[type] || 100
+  return durations[type] || 200
 }
 
-/**
- * Remove expired interest points
- */
 function cleanupInterestPoints(tick: number): void {
   interestPoints = interestPoints.filter(p =>
     tick - p.createdAt < p.duration
@@ -276,253 +241,248 @@ function cleanupInterestPoints(tick: number): void {
 }
 
 // ============================================================================
-// DIRECTOR LOGIC
+// FIND BEST TARGET
 // ============================================================================
 
+interface AnimaData {
+  id: string
+  x: number
+  y: number
+  energy: number
+  age: number
+  generation: number
+}
+
 /**
- * Find the most interesting thing to look at
+ * Find center of population density
  */
-function findBestTarget(
-  animae: { id: string; x: number; y: number; energy: number; age: number; generation: number }[],
-  tick: number
-): CameraDirective | null {
-  // Clean up old points
+function findPopulationCenter(animae: AnimaData[]): { x: number; y: number } | null {
+  if (animae.length === 0) return null
+
+  // Find clusters by averaging positions
+  let sumX = 0, sumY = 0
+  for (const a of animae) {
+    sumX += a.x
+    sumY += a.y
+  }
+
+  return {
+    x: sumX / animae.length,
+    y: sumY / animae.length,
+  }
+}
+
+/**
+ * Find the densest area with animae
+ */
+function findDenseArea(animae: AnimaData[]): { x: number; y: number; density: number } | null {
+  if (animae.length < 3) return null
+
+  // Simple grid-based density detection
+  const gridSize = 20
+  const densityMap = new Map<string, { x: number; y: number; count: number; sumX: number; sumY: number }>()
+
+  for (const a of animae) {
+    const gridX = Math.floor(a.x / gridSize)
+    const gridY = Math.floor(a.y / gridSize)
+    const key = `${gridX},${gridY}`
+
+    const cell = densityMap.get(key) || { x: gridX, y: gridY, count: 0, sumX: 0, sumY: 0 }
+    cell.count++
+    cell.sumX += a.x
+    cell.sumY += a.y
+    densityMap.set(key, cell)
+  }
+
+  // Find densest cell
+  let maxDensity = 0
+  let bestCell: { x: number; y: number; count: number; sumX: number; sumY: number } | null = null
+
+  for (const cell of densityMap.values()) {
+    if (cell.count > maxDensity) {
+      maxDensity = cell.count
+      bestCell = cell
+    }
+  }
+
+  if (!bestCell || maxDensity < 3) return null
+
+  return {
+    x: bestCell.sumX / bestCell.count,
+    y: bestCell.sumY / bestCell.count,
+    density: maxDensity,
+  }
+}
+
+/**
+ * Pick next target - prioritizes populated areas and interesting events
+ */
+function chooseNextTarget(animae: AnimaData[], tick: number): void {
   cleanupInterestPoints(tick)
 
-  // Check if it's time for overview
+  // Check for overview time
   if (ticksSinceOverview >= config.overviewInterval) {
     ticksSinceOverview = 0
-    return createOverviewDirective(tick)
-  }
+    ticksSinceModeChange = 0
 
-  // If in overview, check if duration is done
-  if (camera.mode === 'overview') {
-    const overviewTime = tick - camera.lastModeChange
-    if (overviewTime < config.overviewDuration) {
-      return null  // Stay in overview
-    }
-  }
-
-  // Find highest priority interest point
-  if (interestPoints.length > 0) {
-    const best = interestPoints
-      .filter(p => tick - p.createdAt < p.duration * 0.8)  // Not too old
-      .sort((a, b) => b.priority - a.priority)[0]
-
-    if (best && best.priority > 0.5) {
-      return createEventDirective(best, tick)
-    }
-  }
-
-  // Find interesting Animae
-  if (animae.length > 0) {
-    // Sort by "interestingness"
-    const interesting = animae
-      .map(a => ({
-        ...a,
-        interest: calculateAnimaInterest(a),
-      }))
-      .sort((a, b) => b.interest - a.interest)
-
-    // Should we switch target?
-    const currentFocusTime = tick - camera.lastModeChange
-
-    if (currentFocusTime >= config.maxFocusDuration ||
-        (currentFocusTime >= config.minFocusDuration && Math.random() < 0.02)) {
-
-      const target = interesting[0]
-      if (target && target.interest > 0.3) {
-        return createFollowDirective(target, tick)
-      }
-    }
-  }
-
-  // Default: wander mode
-  if (camera.mode !== 'wander' && Math.random() < 0.01) {
-    return createWanderDirective(tick)
-  }
-
-  return null
-}
-
-function calculateAnimaInterest(anima: { energy: number; age: number; generation: number }): number {
-  let interest = 0.3  // Base interest
-
-  // High energy is interesting
-  if (anima.energy > 80) interest += 0.2
-  if (anima.energy < 20) interest += 0.15  // Danger!
-
-  // Old Animae are wise
-  if (anima.age > 500) interest += 0.2
-  if (anima.generation > 15) interest += 0.15
-
-  // Add some randomness to avoid always following the same one
-  interest += Math.random() * 0.2
-
-  return Math.min(1, interest)
-}
-
-// ============================================================================
-// DIRECTIVE CREATION
-// ============================================================================
-
-function createOverviewDirective(tick: number): CameraDirective {
-  const bounds = config.worldBounds
-  const centerX = (bounds.minX + bounds.maxX) / 2
-  const centerY = (bounds.minY + bounds.maxY) / 2
-
-  return {
-    targetX: centerX,
-    targetY: centerY,
-    targetZoom: config.overviewZoom,
-    mode: 'overview',
-    duration: 120,  // Longer, smoother transition (was 60)
-    easing: 'contemplative',  // Slower easing
-    reason: 'Periodic overview',
-  }
-}
-
-function createEventDirective(point: InterestPoint, tick: number): CameraDirective {
-  const zoom = point.type === 'ritual' || point.type === 'gathering'
-    ? config.standardZoom
-    : config.closeupZoom
-
-  return {
-    targetX: point.x,
-    targetY: point.y,
-    targetZoom: zoom,
-    mode: 'event',
-    duration: 90,  // Longer transition (was 45)
-    easing: 'easeInOut',
-    reason: `Event: ${point.type}`,
-  }
-}
-
-function createFollowDirective(
-  target: { id: string; x: number; y: number },
-  tick: number
-): CameraDirective {
-  return {
-    targetX: target.x,
-    targetY: target.y,
-    targetZoom: config.standardZoom,
-    mode: 'follow',
-    duration: 100,  // Longer, smoother follow (was 60)
-    easing: 'contemplative',  // Slow, cinematic
-    reason: `Following Anima`,
-  }
-}
-
-function createWanderDirective(tick: number): CameraDirective {
-  const bounds = config.worldBounds
-  // Random point within world
-  const targetX = bounds.minX + Math.random() * (bounds.maxX - bounds.minX)
-  const targetY = bounds.minY + Math.random() * (bounds.maxY - bounds.minY)
-
-  return {
-    targetX,
-    targetY,
-    targetZoom: config.standardZoom * (0.85 + Math.random() * 0.3),  // Less zoom variation
-    mode: 'wander',
-    duration: 180,  // Much longer wander (was 120)
-    easing: 'contemplative',
-    reason: 'Wandering',
-  }
-}
-
-// ============================================================================
-// CAMERA MOVEMENT
-// ============================================================================
-
-/**
- * Apply easing function to progress
- */
-function applyEasing(progress: number, easing: EasingFunction): number {
-  switch (easing) {
-    case 'linear':
-      return progress
-
-    case 'easeIn':
-      return progress * progress
-
-    case 'easeOut':
-      return 1 - (1 - progress) * (1 - progress)
-
-    case 'easeInOut':
-      return progress < 0.5
-        ? 2 * progress * progress
-        : 1 - Math.pow(-2 * progress + 2, 2) / 2
-
-    case 'dramatic':
-      // Fast start, slow end
-      return 1 - Math.pow(1 - progress, 3)
-
-    case 'contemplative':
-      // Slow throughout, slight acceleration
-      return progress * progress * (3 - 2 * progress)
-
-    default:
-      return progress
-  }
-}
-
-/**
- * Update camera position based on current directive
- */
-function updateCameraPosition(
-  animae: { id: string; x: number; y: number }[],
-  tick: number
-): void {
-  if (!currentDirective || !directiveStartState) {
-    // No directive - apply momentum
-    camera.x += camera.momentum.x
-    camera.y += camera.momentum.y
-    camera.momentum.x *= 0.95
-    camera.momentum.y *= 0.95
+    const center = findPopulationCenter(animae)
+    target.x = center?.x ?? (config.worldBounds.minX + config.worldBounds.maxX) / 2
+    target.y = center?.y ?? (config.worldBounds.minY + config.worldBounds.maxY) / 2
+    target.zoom = config.overviewZoom
+    camera.mode = 'overview'
+    camera.lastModeChange = tick
     return
   }
 
-  // Progress through transition
-  camera.transitionProgress = Math.min(1,
-    camera.transitionProgress + (1 / currentDirective.duration)
-  )
-
-  const easedProgress = applyEasing(camera.transitionProgress, currentDirective.easing)
-
-  // If following, update target position
-  let targetX = currentDirective.targetX
-  let targetY = currentDirective.targetY
-
-  if (camera.mode === 'follow' && camera.targetId) {
-    const target = animae.find(a => a.id === camera.targetId)
-    if (target) {
-      targetX = target.x
-      targetY = target.y
+  // In overview mode, wait for duration to complete
+  if (camera.mode === 'overview') {
+    if (ticksSinceModeChange < config.overviewDuration) {
+      return // Stay in overview
     }
+    // Overview done, switch to contemplative
+    camera.mode = 'contemplative'
+    camera.lastModeChange = tick
+    ticksSinceModeChange = 0
   }
 
-  // Interpolate position
-  camera.x = lerp(directiveStartState.x, targetX, easedProgress)
-  camera.y = lerp(directiveStartState.y, targetY, easedProgress)
-  camera.zoom = lerp(directiveStartState.zoom, currentDirective.targetZoom, easedProgress)
-
-  // Apply smoothing
-  camera.x = lerp(camera.x, targetX, 1 - config.smoothing)
-  camera.y = lerp(camera.y, targetY, 1 - config.smoothing)
-
-  // Transition complete
-  if (camera.transitionProgress >= 1) {
-    if (camera.mode !== currentDirective.mode) {
-      camera.mode = currentDirective.mode
-      camera.lastModeChange = tick
+  // Check if we should switch target (only after minimum focus time)
+  if (ticksSinceModeChange < config.minFocusDuration) {
+    // If following, update target position smoothly
+    if (camera.mode === 'follow' && camera.targetId) {
+      const followed = animae.find(a => a.id === camera.targetId)
+      if (followed) {
+        target.x = followed.x
+        target.y = followed.y
+      } else {
+        // Target anima died/disappeared - find new one immediately
+        ticksSinceModeChange = config.minFocusDuration
+      }
+    } else if (camera.mode === 'contemplative') {
+      // In contemplative mode, always drift toward population center
+      const center = findPopulationCenter(animae)
+      if (center) {
+        target.x = center.x
+        target.y = center.y
+      }
     }
-    currentDirective = null
-    directiveStartState = null
+    return // Stay on current target
+  }
+
+  // Time to maybe pick a new target
+  // Only switch with low probability after min duration, or force switch after max duration
+  const shouldSwitch = ticksSinceModeChange >= config.maxFocusDuration ||
+                       (ticksSinceModeChange >= config.minFocusDuration && Math.random() < 0.002)
+
+  if (!shouldSwitch) {
+    // Keep following current target if applicable
+    if (camera.mode === 'follow' && camera.targetId) {
+      const followed = animae.find(a => a.id === camera.targetId)
+      if (followed) {
+        target.x = followed.x
+        target.y = followed.y
+      } else {
+        // Target died - force switch
+        ticksSinceModeChange = config.maxFocusDuration
+      }
+    } else if (camera.mode === 'contemplative') {
+      // Always drift toward population center
+      const center = findPopulationCenter(animae)
+      if (center) {
+        target.x = center.x
+        target.y = center.y
+      }
+    }
+    return
+  }
+
+  // Look for high priority events
+  const validEvents = interestPoints
+    .filter(p => tick - p.createdAt < p.duration * 0.7)
+    .sort((a, b) => b.priority - a.priority)
+
+  if (validEvents.length > 0 && validEvents[0].priority > 0.7) {
+    const event = validEvents[0]
+    target.x = event.x
+    target.y = event.y
+    target.zoom = config.standardZoom
+    camera.mode = 'contemplative'
+    camera.targetId = null
+    camera.lastModeChange = tick
+    ticksSinceModeChange = 0
+    return
+  }
+
+  // Find dense population area
+  const denseArea = findDenseArea(animae)
+  if (denseArea && denseArea.density >= 4) {
+    target.x = denseArea.x
+    target.y = denseArea.y
+    target.zoom = config.standardZoom
+    camera.mode = 'contemplative'
+    camera.targetId = null
+    camera.lastModeChange = tick
+    ticksSinceModeChange = 0
+    return
+  }
+
+  // Pick an interesting anima to follow
+  if (animae.length > 0) {
+    // Score animae by interest
+    const scored = animae.map(a => ({
+      ...a,
+      score: (a.energy / 100) * 0.3 +
+             (Math.min(a.age, 500) / 500) * 0.3 +
+             (Math.min(a.generation, 20) / 20) * 0.2 +
+             Math.random() * 0.2,
+    })).sort((a, b) => b.score - a.score)
+
+    const chosen = scored[0]
+    target.x = chosen.x
+    target.y = chosen.y
+    target.zoom = config.standardZoom
+    camera.mode = 'follow'
+    camera.targetId = chosen.id
+    camera.lastModeChange = tick
+    ticksSinceModeChange = 0
+    return
+  }
+
+  // Fallback: drift to population center
+  const center = findPopulationCenter(animae)
+  if (center) {
+    target.x = center.x
+    target.y = center.y
+    target.zoom = config.standardZoom
+    camera.mode = 'contemplative'
+    camera.lastModeChange = tick
+    ticksSinceModeChange = 0
   }
 }
 
-function lerp(a: number, b: number, t: number): number {
-  return a + (b - a) * t
+// ============================================================================
+// SMOOTH CAMERA MOVEMENT
+// ============================================================================
+
+/**
+ * Simple exponential smoothing - no double interpolation!
+ */
+function smoothStep(): void {
+  const factor = config.smoothingFactor
+
+  // Single smooth interpolation toward target
+  camera.x += (target.x - camera.x) * factor
+  camera.y += (target.y - camera.y) * factor
+  camera.zoom += (target.zoom - camera.zoom) * factor * 0.5 // Zoom changes even slower
+
+  // Clamp to world bounds with padding
+  const padding = 30
+  camera.x = Math.max(config.worldBounds.minX - padding,
+    Math.min(config.worldBounds.maxX + padding, camera.x))
+  camera.y = Math.max(config.worldBounds.minY - padding,
+    Math.min(config.worldBounds.maxY + padding, camera.y))
+
+  // Clamp zoom
+  camera.zoom = Math.max(0.5, Math.min(4, camera.zoom))
 }
 
 // ============================================================================
@@ -536,47 +496,19 @@ export function tickCamera(
   animae: { id: string; x: number; y: number; energy: number; age: number; generation: number }[],
   tick: number
 ): CameraState {
+  currentTick = tick
   ticksSinceOverview++
+  ticksSinceModeChange++
 
   if (!isAutoPilot) {
-    // Manual control - just return current state
     return { ...camera }
   }
 
-  // Check for new directive
-  if (!currentDirective) {
-    const directive = findBestTarget(animae, tick)
+  // Decide on next target (may or may not change anything)
+  chooseNextTarget(animae, tick)
 
-    if (directive) {
-      currentDirective = directive
-      directiveStartState = { ...camera }
-      camera.transitionProgress = 0
-
-      // If following, set target ID
-      if (directive.mode === 'follow') {
-        const closest = animae
-          .map(a => ({
-            id: a.id,
-            dist: Math.hypot(a.x - directive.targetX, a.y - directive.targetY),
-          }))
-          .sort((a, b) => a.dist - b.dist)[0]
-
-        camera.targetId = closest?.id || null
-      } else {
-        camera.targetId = null
-      }
-    }
-  }
-
-  // Update camera position
-  updateCameraPosition(animae, tick)
-
-  // Clamp to world bounds (with padding)
-  const padding = 20
-  camera.x = Math.max(config.worldBounds.minX - padding,
-    Math.min(config.worldBounds.maxX + padding, camera.x))
-  camera.y = Math.max(config.worldBounds.minY - padding,
-    Math.min(config.worldBounds.maxY + padding, camera.y))
+  // Smooth movement toward target
+  smoothStep()
 
   return { ...camera }
 }
@@ -585,44 +517,39 @@ export function tickCamera(
 // MANUAL CONTROL
 // ============================================================================
 
-/**
- * Manually set camera position (disables autopilot temporarily)
- */
 export function setCamera(x: number, y: number, zoom?: number): void {
   camera.x = x
   camera.y = y
-  if (zoom !== undefined) camera.zoom = zoom
-  currentDirective = null
-  directiveStartState = null
+  target.x = x
+  target.y = y
+  if (zoom !== undefined) {
+    camera.zoom = zoom
+    target.zoom = zoom
+  }
 }
 
-/**
- * Focus on a specific Anima
- */
 export function focusOnAnima(animaId: string, x: number, y: number): void {
   camera.targetId = animaId
-  currentDirective = {
-    targetX: x,
-    targetY: y,
-    targetZoom: config.closeupZoom,
-    mode: 'follow',
-    duration: 30,
-    easing: 'easeOut',
-    reason: 'Manual focus',
-  }
-  directiveStartState = { ...camera }
-  camera.transitionProgress = 0
+  target.x = x
+  target.y = y
+  target.zoom = config.closeupZoom
+  camera.mode = 'follow'
+  camera.lastModeChange = currentTick
+  ticksSinceModeChange = 0
 }
 
-/**
- * Force overview mode
- */
 export function forceOverview(): void {
-  const directive = createOverviewDirective(0)
-  currentDirective = directive
-  directiveStartState = { ...camera }
-  camera.transitionProgress = 0
+  const center = {
+    x: (config.worldBounds.minX + config.worldBounds.maxX) / 2,
+    y: (config.worldBounds.minY + config.worldBounds.maxY) / 2,
+  }
+  target.x = center.x
+  target.y = center.y
+  target.zoom = config.overviewZoom
+  camera.mode = 'overview'
+  camera.lastModeChange = currentTick
   ticksSinceOverview = 0
+  ticksSinceModeChange = 0
 }
 
 // ============================================================================
@@ -641,8 +568,8 @@ export function getInterestPoints(): InterestPoint[] {
   return [...interestPoints]
 }
 
-export function getCurrentDirective(): CameraDirective | null {
-  return currentDirective ? { ...currentDirective } : null
+export function getCurrentDirective(): null {
+  return null // Removed directive system
 }
 
 // ============================================================================
@@ -653,16 +580,16 @@ export function resetCamera(): void {
   camera = {
     x: 0,
     y: 0,
-    zoom: 1,
-    mode: 'overview',
+    zoom: 0.7,  // Start panoramic
+    mode: 'contemplative',
     targetId: null,
     transitionProgress: 1,
     lastModeChange: 0,
     momentum: { x: 0, y: 0 },
   }
+  target = { x: 0, y: 0, zoom: 0.7 }
   interestPoints = []
-  currentDirective = null
-  directiveStartState = null
   ticksSinceOverview = 0
+  ticksSinceModeChange = 9999  // Start high so camera finds target immediately
   isAutoPilot = true
 }
