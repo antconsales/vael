@@ -497,6 +497,14 @@ export interface Glyph {
   creatorId: AnimaId
   /** Quante volte è stato condiviso */
   shareCount: number
+
+  // === PEDIGREE CULTURALE (per tracciare eredità) ===
+  /** Generazione dell'Anima che ha creato questo glifo originalmente */
+  generationOrigin?: number
+  /** ID dell'Anima che ha creato questo glifo originalmente (può essere diverso da creatorId se ereditato) */
+  originalCreatorId?: string
+  /** Catena di IDs degli antenati che hanno trasmesso questo glifo */
+  inheritanceChain?: string[]
 }
 
 export type GlyphMeaning =

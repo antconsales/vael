@@ -334,10 +334,13 @@ export function createChildAnima(
   // Eredita brain (PRIMA della morfologia - la NN influenza l'aspetto!)
   const brain = inheritBrain(parent.brain, otherParent?.brain)
 
-  // Eredita colore con mutazione
+  // Eredita colore con mutazione AUMENTATA per generazioni più alte
+  // Più la linea è antica, più le mutazioni di colore si accumulano
+  const generationColorBonus = Math.min(generation / 10, 3) * 15 // fino a +45 per gen 30+
+  const colorMutation = 30 + generationColorBonus
   const hue = otherParent
-    ? inheritHue((parent.hue + otherParent.hue) / 2)
-    : inheritHue(parent.hue)
+    ? inheritHue((parent.hue + otherParent.hue) / 2, colorMutation)
+    : inheritHue(parent.hue, colorMutation)
 
   // Eredita morfologia con mutazioni INFLUENZATE dalla Neural Network!
   // La rete neurale del figlio determina quanto "diverge" dai genitori
@@ -1792,9 +1795,11 @@ function inheritMorphology(
   // Estrai tratti dalla rete neurale del figlio
   const nnTraits = extractVisualTraitsFromNN(childBrain?.neuralNetwork)
 
-  // Intensità delle mutazioni basata sul "caos" della rete
-  // Increased sensitivity for more visible evolution across generations
-  const mutationIntensity = 0.3 + nnTraits.chaos * 2.5 // 0.3x - 2.8x (more responsive to chaos)
+  // Intensità delle mutazioni basata sul "caos" della rete + GENERAZIONE
+  // Più generazioni = più divergenza visiva dalla forma originale
+  // Gen 0: base, Gen 15+: fino a 2x bonus
+  const generationBonus = Math.min(generation / 15, 1) * 2.0
+  const mutationIntensity = 0.3 + nnTraits.chaos * 2.5 + generationBonus // 0.3x - 4.8x (max per gen 15+)
 
   // === EREDITA PUNTI FORMA ===
   let shapePoints: ShapePoint[]
@@ -2116,27 +2121,48 @@ function inheritGeneticTraits(
   return childTraits
 }
 
-/** Eredita vocabolario dai genitori con possibili mutazioni */
+/** Eredita vocabolario dai genitori con possibili mutazioni e PEDIGREE TRACKING */
 function inheritVocabulary(
   animaId: AnimaId,
   tick: number,
   parentVocab: Vocabulary,
-  otherParentVocab?: Vocabulary
+  otherParentVocab?: Vocabulary,
+  parentId?: string,
+  generation?: number
 ): Vocabulary {
-  // Eredita alcuni glifi dal genitore principale
-  const inheritedGlyphs = parentVocab.known
+  // Eredita alcuni glifi dal genitore principale CON PEDIGREE TRACKING
+  const inheritedGlyphs: Glyph[] = parentVocab.known
     .filter(() => randomChance(0.7)) // 70% chance di ereditare ogni glifo
     .slice(0, 5) // Max 5 glifi ereditati
+    .map(glyph => ({
+      ...glyph,
+      // Traccia il pedigree: chi ha creato originalmente questo glifo
+      originalCreatorId: glyph.originalCreatorId || glyph.creatorId,
+      generationOrigin: glyph.generationOrigin ?? 0,
+      // Aggiungi il parent alla catena di eredità
+      inheritanceChain: [
+        ...(glyph.inheritanceChain || []),
+        ...(parentId ? [parentId] : []),
+      ].slice(-10), // Mantieni solo ultimi 10 antenati
+    }))
 
-  // Se c'è secondo genitore, eredita anche da lì
+  // Se c'è secondo genitore, eredita anche da lì con pedigree
   if (otherParentVocab) {
     const otherGlyphs = otherParentVocab.known
       .filter(() => randomChance(0.5))
       .slice(0, 3)
+      .map(glyph => ({
+        ...glyph,
+        originalCreatorId: glyph.originalCreatorId || glyph.creatorId,
+        generationOrigin: glyph.generationOrigin ?? 0,
+        inheritanceChain: [
+          ...(glyph.inheritanceChain || []),
+        ].slice(-10),
+      }))
     inheritedGlyphs.push(...otherGlyphs)
   }
 
-  // Crea un nuovo glifo "self" unico
+  // Crea un nuovo glifo "self" unico con pedigree iniziale
   const selfGlyph: Glyph = {
     id: generateId(),
     pattern: generateGlyphPattern(),
@@ -2145,6 +2171,10 @@ function inheritVocabulary(
     createdAtTick: tick,
     creatorId: animaId,
     shareCount: 0,
+    // Pedigree: questo glifo è stato creato da questa Anima
+    originalCreatorId: animaId,
+    generationOrigin: generation ?? 0,
+    inheritanceChain: [],
   }
 
   return {

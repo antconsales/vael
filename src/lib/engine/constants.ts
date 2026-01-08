@@ -149,10 +149,17 @@ export const WORLD = {
   /** Popolazione iniziale alla Genesi - ridotta per performance */
   INITIAL_POPULATION: 8,
 
-  /** Popolazione massima (hard cap) */
+  /**
+   * Popolazione di riferimento (NON più hard cap!)
+   * Il sistema ora si auto-bilancia naturalmente tramite:
+   * - Carrying capacity per zona
+   * - Morte esponenziale per sovrappopolazione (8x modifier)
+   * - Competizione per risorse limitate
+   * Questo valore è usato solo per calcoli di scaling performance
+   */
   MAX_POPULATION: 800,
 
-  /** Popolazione soft cap (rallenta nascite) */
+  /** Popolazione soft cap (rallenta nascite logaritmicamente) */
   SOFT_CAP_POPULATION: 500,
 
   /** Popolazione minima (sotto: possibile soft-reset) */

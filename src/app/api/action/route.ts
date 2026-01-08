@@ -325,10 +325,42 @@ export async function POST(request: NextRequest) {
 }
 
 // ============================================================================
-// GET Handler - Documentation
+// GET Handler - Documentation or Data Retrieval
 // ============================================================================
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const { searchParams } = new URL(request.url)
+  const action = searchParams.get('action')
+
+  // Handle specific GET requests
+  if (action === 'communicate') {
+    const {
+      getAvailableGlyphs,
+      getConversationHistory,
+      getAllConversations,
+    } = await import('@/lib/engine/UserCommunication')
+
+    const animaId = searchParams.get('animaId')
+    if (animaId) {
+      return NextResponse.json({
+        success: true,
+        data: {
+          animaId,
+          history: getConversationHistory(animaId),
+          availableGlyphs: getAvailableGlyphs(),
+        },
+      })
+    }
+    return NextResponse.json({
+      success: true,
+      data: {
+        availableGlyphs: getAvailableGlyphs(),
+        conversations: getAllConversations(),
+      },
+    })
+  }
+
+  // Default: return documentation
   return NextResponse.json({
     success: true,
     message: 'VAEL Unified Action API',

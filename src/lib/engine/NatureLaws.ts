@@ -422,12 +422,12 @@ export function getDeathModifierFromDensity(zone: ZoneType): number {
     return 1.0
   }
 
-  // Oltre 100%: morte aumenta esponenzialmente
-  // 110% → 1.5x morte
-  // 120% → 2.0x morte
-  // 150% → 3.5x morte
+  // Oltre 100%: morte aumenta esponenzialmente (più aggressivo per auto-bilanciamento)
+  // 110% → 1.8x morte
+  // 120% → 2.6x morte
+  // 150% → 5.0x morte
   const overpopulationFactor = cap.utilizationRate - 1.0
-  return 1.0 + overpopulationFactor * 5.0
+  return 1.0 + overpopulationFactor * 8.0
 }
 
 /**

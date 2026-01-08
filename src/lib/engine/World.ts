@@ -707,7 +707,7 @@ export async function tick(world: WorldType): Promise<{ world: WorldType; events
                   y: updatedAnima.physics.velocity.y + normalizedDy * seekForce,
                 },
               },
-              state: 'seeking',  // Stato visivo
+              state: 'wandering',  // Cerca risorse - stato visivo
             }
           }
         }
@@ -2001,13 +2001,8 @@ export function processUserAction(
 
     case 'spawn_anima': {
       // Spawn una nuova Anima con tratti specificati
-      if (world.animae.length >= WORLD.MAX_POPULATION) {
-        return {
-          world,
-          event: createEvent(tick, 'user_spawn', { success: false, reason: 'max_population' }),
-        }
-      }
-
+      // Auto-bilanciamento: nessun hard cap, il sistema naturale gestisce la popolazione
+      // tramite carrying capacity, morte per sovrappopolazione e competizione risorse
       const newAnima = createPrimordialAnima(tick)
       // Applica tratti custom
       if (action.traits) {

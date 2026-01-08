@@ -147,8 +147,9 @@ function createAppendage(
   // Posizione casuale sul corpo (angolo)
   const position = randomBetween(0, Math.PI * 2)
 
-  // Colore shift
-  const hueShift = randomBetween(-30, 30)
+  // Colore shift - AUMENTATO per generazioni più alte (più divergenza visiva)
+  const generationColorBoost = Math.min(generation / 10, 2) * 30 // fino a +60 per gen 20+
+  const hueShift = randomBetween(-30 - generationColorBoost, 30 + generationColorBoost)
 
   // Simmetria
   const symmetric = randomChance(EVOLUTION.SYMMETRY_CHANCE)
@@ -161,19 +162,21 @@ function createAppendage(
   if (type === 'spike') count = randomInt(3, 12)
   if (type === 'whisker') count = randomInt(4, 12)
 
-  // Mutazioni visuali - expanded for more dramatic evolution
+  // Mutazioni visuali - PROBABILITÀ AUMENTATE per generazioni più alte
+  // Questo rende l'evoluzione VISIVAMENTE EVIDENTE
+  const genMutBoost = 1 + Math.min(generation / 5, 2) // fino a 3x per gen 10+
   const mutations: string[] = []
-  if (randomChance(0.1)) mutations.push('enlarged')
-  if (randomChance(0.1)) mutations.push('glowing')
-  if (randomChance(0.05)) mutations.push('translucent')
-  if (randomChance(0.05)) mutations.push('segmented')
-  if (randomChance(0.02) && generation > 3) mutations.push('crystalline')
-  if (randomChance(0.01) && generation > 5) mutations.push('ethereal')
-  // NEW MUTATIONS for more visible evolution
-  if (randomChance(0.03) && generation > 2) mutations.push('prismatic')      // Rainbow shimmer
-  if (randomChance(0.02) && generation > 4) mutations.push('bioluminescent') // Pulsing glow
-  if (randomChance(0.01) && generation > 6) mutations.push('metamorphic')    // Shape-shifting
-  if (randomChance(0.005) && generation > 10) mutations.push('transcendent') // Otherworldly aura
+  if (randomChance(0.1 * genMutBoost)) mutations.push('enlarged')
+  if (randomChance(0.1 * genMutBoost)) mutations.push('glowing')
+  if (randomChance(0.05 * genMutBoost)) mutations.push('translucent')
+  if (randomChance(0.05 * genMutBoost)) mutations.push('segmented')
+  if (randomChance(0.04) && generation > 3) mutations.push('crystalline')
+  if (randomChance(0.03) && generation > 5) mutations.push('ethereal')
+  // Mutazioni avanzate - più comuni nelle generazioni tarde
+  if (randomChance(0.06) && generation > 2) mutations.push('prismatic')      // Rainbow shimmer
+  if (randomChance(0.05) && generation > 4) mutations.push('bioluminescent') // Pulsing glow
+  if (randomChance(0.03) && generation > 6) mutations.push('metamorphic')    // Shape-shifting
+  if (randomChance(0.015) && generation > 10) mutations.push('transcendent') // Otherworldly aura
 
   return {
     type,

@@ -39,6 +39,11 @@ import {
   getBackupStats,
   type BackupStats,
 } from './engine/BackupSystem'
+import {
+  ChunkManager,
+  initChunkManager,
+  getChunkManager,
+} from './engine/ChunkManager'
 
 // ============================================================================
 // TYPES
@@ -51,6 +56,7 @@ export interface SimulationState {
   tickCount: number
   pendingEvents: WorldEvent[]
   subscribers: Set<(snapshot: ReturnType<typeof createWorldSnapshot>) => void>
+  chunkManager: ChunkManager
 }
 
 // ============================================================================
@@ -127,6 +133,14 @@ function initSimulation(): void {
     console.log(`[VAEL] Loaded existing world at tick ${world.time.tick}`)
   }
 
+  // Initialize chunk manager with world seed
+  const chunkManager = initChunkManager({
+    worldSeed: world.time.tick || Date.now(),
+    chunkSize: 20,
+  })
+  // Set initial tick
+  chunkManager.setTick(world.time.tick)
+
   setState({
     world,
     isRunning: false,
@@ -134,6 +148,7 @@ function initSimulation(): void {
     tickCount: 0,
     pendingEvents: [],
     subscribers: new Set(),
+    chunkManager,
   })
 
   // Start the loop automatically
@@ -217,6 +232,9 @@ async function performTick(): Promise<void> {
     state.lastTickTime = startTime
     state.tickCount++
     state.pendingEvents.push(...result.events)
+
+    // Update chunk manager tick
+    state.chunkManager.setTick(state.world.time.tick)
 
     // Log eventi significativi
     const significantEvents = result.events.filter((e: { type: string }) =>
@@ -434,6 +452,34 @@ export function getSimulationStats() {
     isRunning: sim.isRunning,
     uptime: Date.now() - sim.world.createdAt,
   }
+}
+
+// ============================================================================
+// CHUNK SYSTEM
+// ============================================================================
+
+/** Get the chunk manager instance */
+export function getSimulationChunkManager(): ChunkManager {
+  const sim = getSimulation()
+  return sim.chunkManager
+}
+
+/** Update chunk visibility based on camera position */
+export function updateChunkVisibility(
+  cameraX: number,
+  cameraY: number,
+  viewportWidth: number,
+  viewportHeight: number,
+  zoom: number = 1
+): void {
+  const sim = getSimulation()
+  sim.chunkManager.updateVisibility(cameraX, cameraY, viewportWidth, viewportHeight, zoom)
+}
+
+/** Get chunk statistics */
+export function getChunkStats() {
+  const sim = getSimulation()
+  return sim.chunkManager.getStats()
 }
 
 // ============================================================================

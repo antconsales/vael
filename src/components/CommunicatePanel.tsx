@@ -125,7 +125,7 @@ export default function CommunicatePanel({
 
     const loadHistory = async () => {
       try {
-        const res = await fetch(`/api/communicate?animaId=${animaId}`)
+        const res = await fetch(`/api/action?action=communicate&animaId=${animaId}`)
         const data = await res.json()
         if (data.success && data.data.history) {
           setConversation(data.data.history)
@@ -158,10 +158,11 @@ export default function CommunicatePanel({
     setIsLoading(true)
 
     try {
-      const res = await fetch('/api/communicate', {
+      const res = await fetch('/api/action', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          action: 'communicate',
           animaId,
           glyphs: selectedGlyphs,
         }),

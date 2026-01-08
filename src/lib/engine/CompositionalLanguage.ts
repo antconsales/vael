@@ -120,6 +120,12 @@ export interface GrammaticalRule {
   firstObserved: number
   /** Interpretazione del pattern */
   interpretation: string
+  /** Se la regola è stata ereditata da un genitore */
+  inherited?: boolean
+  /** Tick in cui è stata ereditata */
+  inheritedAtTick?: number
+  /** Catena di eredità (IDs delle Animae che l'hanno trasmessa) */
+  inheritanceChain?: string[]
 }
 
 /**
@@ -144,6 +150,12 @@ export interface CompositeConcept {
   knownBy: AnimaId[]
   /** Tick di creazione */
   createdAtTick: number
+  /** Storia della forza nel tempo (per tracking culturale) */
+  strengthHistory?: Array<{ tick: number; strength: number }>
+  /** Se il concetto è stato ereditato */
+  inherited?: boolean
+  /** Tick in cui è stato ereditato */
+  inheritedAtTick?: number
 }
 
 /**
@@ -200,35 +212,79 @@ export function createLanguageState(
 
 /**
  * Eredita stato linguistico dai genitori.
+ * CULTURA PERSISTENTE: Le regole ereditate vengono rafforzate del 10%
+ * e tracciano la catena di eredità per preservare la cultura.
  */
 export function inheritLanguageState(
   parentState: LanguageState,
   childAnima: AnimaType,
   tick: number,
-  otherParentState?: LanguageState
+  otherParentState?: LanguageState,
+  parentId?: string
 ): LanguageState {
-  // Eredita regole grammaticali (le più frequenti)
-  const inheritedRules = parentState.grammarRules
+  // Eredita regole grammaticali (le più frequenti) - RAFFORZATE
+  // Le regole ereditate guadagnano +10% frequenza (cultura che si rafforza)
+  const inheritedRules: GrammaticalRule[] = parentState.grammarRules
     .filter(r => r.frequency > 3)
     .slice(0, 10)
+    .map(r => ({
+      ...r,
+      // Rafforza frequenza del 10%, cap a 15
+      frequency: Math.min(r.frequency * 1.1, 15),
+      inherited: true,
+      inheritedAtTick: tick,
+      // Traccia catena di eredità
+      inheritanceChain: [
+        ...(r.inheritanceChain || []),
+        ...(parentId ? [parentId] : []),
+      ].slice(-10), // Mantieni ultimi 10 antenati
+    }))
 
   if (otherParentState) {
     for (const rule of otherParentState.grammarRules) {
       if (rule.frequency > 3 && !inheritedRules.find(r => r.id === rule.id)) {
-        inheritedRules.push(rule)
+        inheritedRules.push({
+          ...rule,
+          frequency: Math.min(rule.frequency * 1.1, 15),
+          inherited: true,
+          inheritedAtTick: tick,
+          inheritanceChain: [
+            ...(rule.inheritanceChain || []),
+          ].slice(-10),
+        })
       }
     }
   }
 
-  // Eredita concetti compositivi (i più forti)
-  const inheritedConcepts = parentState.compositeConcepts
+  // Eredita concetti compositivi (i più forti) - CON STORIA FORZA
+  const inheritedConcepts: CompositeConcept[] = parentState.compositeConcepts
     .filter(c => c.strength > 0.5)
     .slice(0, 10)
+    .map(c => ({
+      ...c,
+      knownBy: [childAnima.id],
+      inherited: true,
+      inheritedAtTick: tick,
+      // Mantieni e aggiorna storia della forza
+      strengthHistory: [
+        ...(c.strengthHistory || []),
+        { tick, strength: c.strength },
+      ].slice(-20), // Ultimi 20 punti
+    }))
 
   if (otherParentState) {
     for (const concept of otherParentState.compositeConcepts) {
       if (concept.strength > 0.5 && !inheritedConcepts.find(c => c.id === concept.id)) {
-        inheritedConcepts.push({ ...concept, knownBy: [childAnima.id] })
+        inheritedConcepts.push({
+          ...concept,
+          knownBy: [childAnima.id],
+          inherited: true,
+          inheritedAtTick: tick,
+          strengthHistory: [
+            ...(concept.strengthHistory || []),
+            { tick, strength: concept.strength },
+          ].slice(-20),
+        })
       }
     }
   }
