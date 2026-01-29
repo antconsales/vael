@@ -580,6 +580,16 @@ export default function WorldCanvas({
       const targetPanX = centerX - targetScreenX
       const targetPanY = centerY - targetScreenY
 
+      // Debug log every 120 ticks (~2 seconds)
+      if (currentTick % 120 === 0) {
+        console.log('[WorldCanvas CameraOverride]', {
+          targetWorld: { x: target.x.toFixed(1), y: target.y.toFixed(1) },
+          targetScreen: { x: targetScreenX.toFixed(0), y: targetScreenY.toFixed(0) },
+          targetPan: { x: targetPanX.toFixed(0), y: targetPanY.toFixed(0) },
+          worldDim: { w: worldW.toFixed(0), h: worldH.toFixed(0), offX: worldDimensions.offsetX.toFixed(0), offY: worldDimensions.offsetY.toFixed(0) },
+        })
+      }
+
       // Smooth lerp for cinematic camera movement
       const lerpSpeed = 0.08  // Good balance of smooth and responsive
       setPanX(current => current + (targetPanX - current) * lerpSpeed)
@@ -844,11 +854,20 @@ export default function WorldCanvas({
     }
   }, [findAnimaAt, onAnimaClick])
 
-  // Handle wheel zoom
-  const handleWheel = useCallback((e: React.WheelEvent<HTMLCanvasElement>) => {
-    e.preventDefault()
-    const delta = -e.deltaY * ZOOM_SPEED
-    setZoom(z => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z * (1 + delta))))
+  // Handle wheel zoom - using native event listener for non-passive support
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+
+    const handleWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      const delta = -e.deltaY * ZOOM_SPEED
+      setZoom(z => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z * (1 + delta))))
+    }
+
+    // Add with { passive: false } to allow preventDefault
+    canvas.addEventListener('wheel', handleWheel, { passive: false })
+    return () => canvas.removeEventListener('wheel', handleWheel)
   }, [])
 
   // Handle mouse down for panning and rotation
@@ -1304,7 +1323,7 @@ export default function WorldCanvas({
 
     // Draw EMERGENT zones (cluster di Animae)
     for (const cluster of clusters) {
-      drawEmergentZone(ctx, cluster, width, height, time)
+      drawEmergentZone(ctx, cluster, width, height, time, worldDimensions)
     }
 
     // ==========================================
@@ -1378,7 +1397,7 @@ export default function WorldCanvas({
         visualSignaturesRef.current.set(interpolated.id, signature)
       }
 
-      drawEnhancedAnima(ctx, interpolated, signature, width, height, time, selectedAnimaId === interpolated.id, cam.tilt, cam.orbit)
+      drawEnhancedAnima(ctx, interpolated, signature, width, height, time, selectedAnimaId === interpolated.id, cam.tilt, cam.orbit, worldDimensions)
     }
     } // end if layerVisibility.animae
 
@@ -1538,7 +1557,6 @@ export default function WorldCanvas({
     <canvas
       ref={canvasRef}
       onClick={handleClick}
-      onWheel={handleWheel}
       onMouseDown={handleMouseDown}
       onMouseMove={handleMouseMove}
       onMouseUp={handleMouseUp}
@@ -1569,13 +1587,19 @@ function drawEmergentZone(
   zone: EmergentZone,
   canvasWidth: number,
   canvasHeight: number,
-  time: number
+  time: number,
+  worldDims?: { width: number; height: number; offsetX: number; offsetY: number }
 ) {
-  const scaleX = canvasWidth / WORLD_WIDTH
-  const scaleY = canvasHeight / WORLD_HEIGHT
+  const worldW = worldDims?.width ?? WORLD_WIDTH
+  const worldH = worldDims?.height ?? WORLD_HEIGHT
+  const offsetX = worldDims?.offsetX ?? 0
+  const offsetY = worldDims?.offsetY ?? 0
 
-  const x = zone.x * scaleX
-  const y = zone.y * scaleY
+  const scaleX = canvasWidth / worldW
+  const scaleY = canvasHeight / worldH
+
+  const x = (zone.x - offsetX) * scaleX
+  const y = (zone.y - offsetY) * scaleY
   const radius = zone.radius * Math.min(scaleX, scaleY)
 
   // Colore basato sull'hue medio delle Animae + stato dominante
@@ -2400,14 +2424,21 @@ function drawEnhancedAnima(
   time: number,
   isSelected: boolean,
   tilt: number = 0,
-  orbit: number = 0
+  orbit: number = 0,
+  worldDims?: { width: number; height: number; offsetX: number; offsetY: number }
 ) {
-  const scaleX = canvasWidth / WORLD_WIDTH
-  const scaleY = canvasHeight / WORLD_HEIGHT
+  // Use dynamic world dimensions if provided, fallback to constants
+  const worldW = worldDims?.width ?? WORLD_WIDTH
+  const worldH = worldDims?.height ?? WORLD_HEIGHT
+  const offsetX = worldDims?.offsetX ?? 0
+  const offsetY = worldDims?.offsetY ?? 0
 
-  // Get base position
-  const baseX = anima.displayX * scaleX
-  const baseY = anima.displayY * scaleY
+  const scaleX = canvasWidth / worldW
+  const scaleY = canvasHeight / worldH
+
+  // Get base position - apply offset for worlds with negative coordinates
+  const baseX = (anima.displayX - offsetX) * scaleX
+  const baseY = (anima.displayY - offsetY) * scaleY
 
   // Apply 3D projection based on Anima's depth
   // Depth now ranges from -100 (deep underground) to +100 (high in sky)
