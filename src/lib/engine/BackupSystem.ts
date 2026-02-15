@@ -1,28 +1,37 @@
 /**
- * VAEL - Robust Backup System
+ * VAEL - Robust Backup System (Server-Side)
  *
  * Sistema di backup a 5 livelli per garantire che il mondo non vada mai perso:
  * 1. In-Memory snapshot (ogni tick)
- * 2. Quick save (ogni 100 tick)
- * 3. Hourly backup (ogni ora)
- * 4. Daily backup (una volta al giorno)
- * 5. Weekly archive (una volta a settimana)
+ * 2. Quick save (ogni 100 tick) - su file
+ * 3. Hourly backup (ogni ora) - su file con compressione
+ * 4. Daily backup (una volta al giorno) - su file con compressione
+ * 5. Weekly archive (una volta a settimana) - su file con compressione
  *
  * Include:
  * - Automatic crash recovery
  * - State validation
- * - Compression per backup di grandi dimensioni
- * - Transaction-safe writes
+ * - Gzip compression per backup di grandi dimensioni
+ * - Transaction-safe writes (atomic rename)
+ * - Works on server (Node.js) - NO localStorage!
  */
 
-import type { World, WorldEvent } from '../types'
+import type { World } from '../types'
+import fs from 'fs'
+import { promises as fsp } from 'fs'
+import path from 'path'
+import zlib from 'zlib'
+import { promisify } from 'util'
+
+const gzipAsync = promisify(zlib.gzip)
+const gunzipAsync = promisify(zlib.gunzip)
 
 // ============================================================================
 // CONFIGURAZIONE
 // ============================================================================
 
 export interface BackupConfig {
-  /** Directory base per backup (default: ./backups) */
+  /** Directory base per backup (default: ./data/backups) */
   backupDir: string
   /** Tick interval per quick save (default: 100) */
   quickSaveInterval: number
@@ -38,7 +47,9 @@ export interface BackupConfig {
   maxDailyBackups: number
   /** Numero max archive settimanali (default: 4) */
   maxWeeklyArchives: number
-  /** Abilita compressione (default: true) */
+  /** Numero max quick saves da tenere (default: 5) */
+  maxQuickSaves: number
+  /** Abilita compressione gzip (default: true) */
   enableCompression: boolean
   /** Abilita validazione stato (default: true) */
   enableValidation: boolean
@@ -49,7 +60,7 @@ export interface BackupConfig {
 }
 
 export const DEFAULT_BACKUP_CONFIG: BackupConfig = {
-  backupDir: './backups',
+  backupDir: './data/backups',
   quickSaveInterval: 100,
   hourlyIntervalMinutes: 60,
   dailyIntervalHours: 24,
@@ -57,6 +68,7 @@ export const DEFAULT_BACKUP_CONFIG: BackupConfig = {
   maxHourlyBackups: 24,
   maxDailyBackups: 7,
   maxWeeklyArchives: 4,
+  maxQuickSaves: 5,
   enableCompression: true,
   enableValidation: true,
 }
@@ -103,7 +115,7 @@ export interface BackupStats {
   lastErrorMessage: string | null
 }
 
-const VERSION = '1.0.0'
+const VERSION = '2.0.0' // Updated for server-side
 
 let state: BackupState = {
   config: DEFAULT_BACKUP_CONFIG,
@@ -136,6 +148,54 @@ function createEmptyStats(): BackupStats {
 }
 
 // ============================================================================
+// FILE SYSTEM HELPERS
+// ============================================================================
+
+function ensureBackupDirs(): void {
+  const dirs = [
+    state.config.backupDir,
+    path.join(state.config.backupDir, 'quick'),
+    path.join(state.config.backupDir, 'hourly'),
+    path.join(state.config.backupDir, 'daily'),
+    path.join(state.config.backupDir, 'weekly'),
+    path.join(state.config.backupDir, 'emergency'),
+  ]
+
+  for (const dir of dirs) {
+    fs.mkdirSync(dir, { recursive: true })
+  }
+}
+
+async function atomicWriteFile(filePath: string, data: string | Buffer): Promise<void> {
+  const tempPath = `${filePath}.tmp`
+  await fsp.writeFile(tempPath, data)
+  await fsp.rename(tempPath, filePath)
+}
+
+async function compressData(data: string): Promise<Buffer> {
+  return gzipAsync(data, { level: 6 }) as Promise<Buffer>
+}
+
+async function decompressData(data: Buffer): Promise<string> {
+  const result = await gunzipAsync(data)
+  return result.toString('utf-8')
+}
+
+// Sync versions for emergency/init operations only
+function compressDataSync(data: string): Buffer {
+  return zlib.gzipSync(data, { level: 6 })
+}
+
+function decompressDataSync(data: Buffer): string {
+  return zlib.gunzipSync(data).toString('utf-8')
+}
+
+function getBackupPath(type: BackupType, timestamp: string): string {
+  const ext = state.config.enableCompression ? '.json.gz' : '.json'
+  return path.join(state.config.backupDir, type, `${type}_${timestamp}${ext}`)
+}
+
+// ============================================================================
 // INIZIALIZZAZIONE
 // ============================================================================
 
@@ -145,11 +205,16 @@ function createEmptyStats(): BackupStats {
 export function initBackupSystem(config: Partial<BackupConfig> = {}): void {
   state.config = { ...DEFAULT_BACKUP_CONFIG, ...config }
   state.isInitialized = true
+  state.lastQuickSaveTick = -state.config.quickSaveInterval
   state.lastHourlyTime = Date.now()
   state.lastDailyTime = Date.now()
   state.lastWeeklyTime = Date.now()
 
-  console.log('[BackupSystem] Initialized with config:', {
+  // Crea directory backup
+  ensureBackupDirs()
+
+  console.log('[BackupSystem] Initialized (server-side) with config:', {
+    backupDir: state.config.backupDir,
     quickSaveInterval: state.config.quickSaveInterval,
     hourlyInterval: state.config.hourlyIntervalMinutes,
     compression: state.config.enableCompression,
@@ -175,8 +240,11 @@ export function memorySnapshot(world: World): void {
   if (!state.isInitialized) return
 
   try {
+    // Deep clone only every 10 ticks to reduce structuredClone overhead
+    const needsDeepClone = !state.lastMemorySnapshot || (world.time.tick % 10 === 0)
+
     const snapshot: WorldSnapshot = {
-      world: structuredClone(world),
+      world: needsDeepClone ? structuredClone(world) : state.lastMemorySnapshot!.world,
       tick: world.time.tick,
       timestamp: Date.now(),
       checksum: calculateChecksum(world),
@@ -185,6 +253,8 @@ export function memorySnapshot(world: World): void {
 
     state.lastMemorySnapshot = snapshot
     state.stats.backupsSinceStart.memory++
+    state.stats.lastBackupTime = Date.now()
+    state.stats.lastBackupType = 'memory'
 
   } catch (error) {
     handleBackupError('memory', error as Error)
@@ -192,8 +262,7 @@ export function memorySnapshot(world: World): void {
 }
 
 /**
- * Esegue quick save (ogni N tick).
- * Più persistente di memory, ma non su disco.
+ * Esegue quick save su file (ogni N tick).
  */
 export async function quickSave(world: World, force = false): Promise<boolean> {
   if (!state.isInitialized) return false
@@ -218,14 +287,16 @@ export async function quickSave(world: World, force = false): Promise<boolean> {
       version: VERSION,
     }
 
-    // Salva in localStorage per browser
-    if (typeof localStorage !== 'undefined') {
-      const data = state.config.enableCompression
-        ? compressSnapshot(snapshot)
-        : JSON.stringify(snapshot)
-      localStorage.setItem('vael_quicksave', data)
-      localStorage.setItem('vael_quicksave_tick', String(world.time.tick))
-    }
+    const timestamp = `${world.time.tick}_${Date.now()}`
+    const filePath = getBackupPath('quick', timestamp)
+
+    const jsonData = JSON.stringify(snapshot)
+    const data = state.config.enableCompression ? await compressData(jsonData) : jsonData
+
+    await atomicWriteFile(filePath, data)
+
+    // Cleanup vecchi quick saves
+    cleanupOldBackups('quick', state.config.maxQuickSaves)
 
     state.lastQuickSaveTick = world.time.tick
     state.stats.backupsSinceStart.quick++
@@ -233,7 +304,7 @@ export async function quickSave(world: World, force = false): Promise<boolean> {
     state.stats.lastBackupTime = Date.now()
     state.stats.lastBackupType = 'quick'
 
-    state.config.onBackupComplete?.('quick', 'localStorage')
+    state.config.onBackupComplete?.('quick', filePath)
 
     return true
 
@@ -244,7 +315,7 @@ export async function quickSave(world: World, force = false): Promise<boolean> {
 }
 
 /**
- * Esegue backup orario.
+ * Esegue backup orario su file.
  */
 export async function hourlyBackup(world: World, force = false): Promise<boolean> {
   if (!state.isInitialized) return false
@@ -257,20 +328,16 @@ export async function hourlyBackup(world: World, force = false): Promise<boolean
 
   try {
     const snapshot = createSnapshot(world)
-
-    // Salva con timestamp
     const timestamp = new Date().toISOString().replace(/:/g, '-').split('.')[0]
-    const key = `vael_hourly_${timestamp}`
+    const filePath = getBackupPath('hourly', timestamp)
 
-    if (typeof localStorage !== 'undefined') {
-      const data = state.config.enableCompression
-        ? compressSnapshot(snapshot)
-        : JSON.stringify(snapshot)
-      localStorage.setItem(key, data)
+    const jsonData = JSON.stringify(snapshot)
+    const data = state.config.enableCompression ? await compressData(jsonData) : jsonData
 
-      // Cleanup vecchi backup
-      cleanupOldBackups('hourly', state.config.maxHourlyBackups)
-    }
+    await atomicWriteFile(filePath, data)
+
+    // Cleanup vecchi backup
+    cleanupOldBackups('hourly', state.config.maxHourlyBackups)
 
     state.lastHourlyTime = Date.now()
     state.stats.backupsSinceStart.hourly++
@@ -278,8 +345,8 @@ export async function hourlyBackup(world: World, force = false): Promise<boolean
     state.stats.lastBackupTime = Date.now()
     state.stats.lastBackupType = 'hourly'
 
-    console.log(`[BackupSystem] Hourly backup completed: ${key}`)
-    state.config.onBackupComplete?.('hourly', key)
+    console.log(`[BackupSystem] Hourly backup completed: ${filePath}`)
+    state.config.onBackupComplete?.('hourly', filePath)
 
     return true
 
@@ -290,7 +357,7 @@ export async function hourlyBackup(world: World, force = false): Promise<boolean
 }
 
 /**
- * Esegue backup giornaliero.
+ * Esegue backup giornaliero su file.
  */
 export async function dailyBackup(world: World, force = false): Promise<boolean> {
   if (!state.isInitialized) return false
@@ -303,18 +370,15 @@ export async function dailyBackup(world: World, force = false): Promise<boolean>
 
   try {
     const snapshot = createSnapshot(world)
-
     const date = new Date().toISOString().split('T')[0]
-    const key = `vael_daily_${date}`
+    const filePath = getBackupPath('daily', date)
 
-    if (typeof localStorage !== 'undefined') {
-      const data = state.config.enableCompression
-        ? compressSnapshot(snapshot)
-        : JSON.stringify(snapshot)
-      localStorage.setItem(key, data)
+    const jsonData = JSON.stringify(snapshot)
+    const data = state.config.enableCompression ? await compressData(jsonData) : jsonData
 
-      cleanupOldBackups('daily', state.config.maxDailyBackups)
-    }
+    await atomicWriteFile(filePath, data)
+
+    cleanupOldBackups('daily', state.config.maxDailyBackups)
 
     state.lastDailyTime = Date.now()
     state.stats.backupsSinceStart.daily++
@@ -322,8 +386,8 @@ export async function dailyBackup(world: World, force = false): Promise<boolean>
     state.stats.lastBackupTime = Date.now()
     state.stats.lastBackupType = 'daily'
 
-    console.log(`[BackupSystem] Daily backup completed: ${key}`)
-    state.config.onBackupComplete?.('daily', key)
+    console.log(`[BackupSystem] Daily backup completed: ${filePath}`)
+    state.config.onBackupComplete?.('daily', filePath)
 
     return true
 
@@ -334,7 +398,7 @@ export async function dailyBackup(world: World, force = false): Promise<boolean>
 }
 
 /**
- * Esegue archive settimanale.
+ * Esegue archive settimanale su file.
  */
 export async function weeklyArchive(world: World, force = false): Promise<boolean> {
   if (!state.isInitialized) return false
@@ -347,18 +411,15 @@ export async function weeklyArchive(world: World, force = false): Promise<boolea
 
   try {
     const snapshot = createSnapshot(world)
-
     const date = new Date().toISOString().split('T')[0]
-    const key = `vael_weekly_${date}`
+    const filePath = getBackupPath('weekly', date)
 
-    if (typeof localStorage !== 'undefined') {
-      const data = state.config.enableCompression
-        ? compressSnapshot(snapshot)
-        : JSON.stringify(snapshot)
-      localStorage.setItem(key, data)
+    const jsonData = JSON.stringify(snapshot)
+    const data = state.config.enableCompression ? await compressData(jsonData) : jsonData
 
-      cleanupOldBackups('weekly', state.config.maxWeeklyArchives)
-    }
+    await atomicWriteFile(filePath, data)
+
+    cleanupOldBackups('weekly', state.config.maxWeeklyArchives)
 
     state.lastWeeklyTime = Date.now()
     state.stats.backupsSinceStart.weekly++
@@ -366,8 +427,8 @@ export async function weeklyArchive(world: World, force = false): Promise<boolea
     state.stats.lastBackupTime = Date.now()
     state.stats.lastBackupType = 'weekly'
 
-    console.log(`[BackupSystem] Weekly archive completed: ${key}`)
-    state.config.onBackupComplete?.('weekly', key)
+    console.log(`[BackupSystem] Weekly archive completed: ${filePath}`)
+    state.config.onBackupComplete?.('weekly', filePath)
 
     return true
 
@@ -379,28 +440,26 @@ export async function weeklyArchive(world: World, force = false): Promise<boolea
 
 /**
  * Backup di emergenza (chiamato quando c'è un errore critico).
+ * Salva senza compressione per velocità massima.
  */
 export async function emergencyBackup(world: World): Promise<boolean> {
   console.warn('[BackupSystem] EMERGENCY BACKUP TRIGGERED')
 
   try {
     const snapshot = createSnapshot(world)
+    const timestamp = `${world.time.tick}_${Date.now()}`
+    const filePath = path.join(state.config.backupDir, 'emergency', `emergency_${timestamp}.json`)
 
-    const timestamp = Date.now()
-    const key = `vael_emergency_${timestamp}`
-
-    if (typeof localStorage !== 'undefined') {
-      // Non comprimere in emergenza per velocità
-      localStorage.setItem(key, JSON.stringify(snapshot))
-    }
+    // Non comprimere in emergenza per velocità
+    await atomicWriteFile(filePath, JSON.stringify(snapshot))
 
     state.stats.backupsSinceStart.emergency++
     state.stats.totalBackups++
     state.stats.lastBackupTime = Date.now()
     state.stats.lastBackupType = 'emergency'
 
-    console.log(`[BackupSystem] Emergency backup saved: ${key}`)
-    state.config.onBackupComplete?.('emergency', key)
+    console.log(`[BackupSystem] Emergency backup saved: ${filePath}`)
+    state.config.onBackupComplete?.('emergency', filePath)
 
     return true
 
@@ -428,48 +487,39 @@ export function recoverWorld(): WorldSnapshot | null {
     return state.lastMemorySnapshot
   }
 
-  // 2. Quick save da localStorage
-  if (typeof localStorage !== 'undefined') {
-    const quicksave = localStorage.getItem('vael_quicksave')
-    if (quicksave) {
-      try {
-        const snapshot = decompressSnapshot(quicksave)
-        if (validateSnapshot(snapshot)) {
-          console.log(`[BackupSystem] Recovered from quick save (tick ${snapshot.tick})`)
-          return snapshot
-        }
-      } catch (e) {
-        console.warn('[BackupSystem] Quick save corrupted, trying hourly...')
-      }
-    }
+  // 2. Quick save da file
+  const quickBackup = findLatestBackup('quick')
+  if (quickBackup) {
+    console.log(`[BackupSystem] Recovered from quick save (tick ${quickBackup.tick})`)
+    return quickBackup
+  }
 
-    // 3. Trova ultimo backup orario
-    const hourlyBackup = findLatestBackup('hourly')
-    if (hourlyBackup) {
-      console.log(`[BackupSystem] Recovered from hourly backup`)
-      return hourlyBackup
-    }
+  // 3. Trova ultimo backup orario
+  const hourlyBkp = findLatestBackup('hourly')
+  if (hourlyBkp) {
+    console.log(`[BackupSystem] Recovered from hourly backup (tick ${hourlyBkp.tick})`)
+    return hourlyBkp
+  }
 
-    // 4. Trova ultimo backup giornaliero
-    const dailyBackup = findLatestBackup('daily')
-    if (dailyBackup) {
-      console.log(`[BackupSystem] Recovered from daily backup`)
-      return dailyBackup
-    }
+  // 4. Trova ultimo backup giornaliero
+  const dailyBkp = findLatestBackup('daily')
+  if (dailyBkp) {
+    console.log(`[BackupSystem] Recovered from daily backup (tick ${dailyBkp.tick})`)
+    return dailyBkp
+  }
 
-    // 5. Trova ultimo archive settimanale
-    const weeklyBackup = findLatestBackup('weekly')
-    if (weeklyBackup) {
-      console.log(`[BackupSystem] Recovered from weekly archive`)
-      return weeklyBackup
-    }
+  // 5. Trova ultimo archive settimanale
+  const weeklyBkp = findLatestBackup('weekly')
+  if (weeklyBkp) {
+    console.log(`[BackupSystem] Recovered from weekly archive (tick ${weeklyBkp.tick})`)
+    return weeklyBkp
+  }
 
-    // 6. Cerca backup di emergenza
-    const emergencyBackup = findLatestBackup('emergency')
-    if (emergencyBackup) {
-      console.log(`[BackupSystem] Recovered from emergency backup`)
-      return emergencyBackup
-    }
+  // 6. Cerca backup di emergenza
+  const emergencyBkp = findLatestBackup('emergency')
+  if (emergencyBkp) {
+    console.log(`[BackupSystem] Recovered from emergency backup (tick ${emergencyBkp.tick})`)
+    return emergencyBkp
   }
 
   console.warn('[BackupSystem] No backup found, starting fresh world')
@@ -479,36 +529,31 @@ export function recoverWorld(): WorldSnapshot | null {
 /**
  * Lista tutti i backup disponibili.
  */
-export function listAvailableBackups(): { type: BackupType; key: string; tick: number; timestamp: number }[] {
-  const backups: { type: BackupType; key: string; tick: number; timestamp: number }[] = []
+export function listAvailableBackups(): { type: BackupType; path: string; tick: number; timestamp: number }[] {
+  const backups: { type: BackupType; path: string; tick: number; timestamp: number }[] = []
+  const types: BackupType[] = ['quick', 'hourly', 'daily', 'weekly', 'emergency']
 
-  if (typeof localStorage === 'undefined') return backups
+  for (const type of types) {
+    const dir = path.join(state.config.backupDir, type)
+    if (!fs.existsSync(dir)) continue
 
-  for (let i = 0; i < localStorage.length; i++) {
-    const key = localStorage.key(i)
-    if (!key || !key.startsWith('vael_')) continue
+    const files = fs.readdirSync(dir).filter(f => f.endsWith('.json') || f.endsWith('.json.gz'))
 
-    try {
-      const data = localStorage.getItem(key)
-      if (!data) continue
-
-      const snapshot = decompressSnapshot(data)
-      if (!snapshot) continue
-
-      let type: BackupType = 'quick'
-      if (key.includes('hourly')) type = 'hourly'
-      else if (key.includes('daily')) type = 'daily'
-      else if (key.includes('weekly')) type = 'weekly'
-      else if (key.includes('emergency')) type = 'emergency'
-
-      backups.push({
-        type,
-        key,
-        tick: snapshot.tick,
-        timestamp: snapshot.timestamp,
-      })
-    } catch {
-      // Ignora backup corrotti
+    for (const file of files) {
+      const filePath = path.join(dir, file)
+      try {
+        const snapshot = loadSnapshotFromFile(filePath)
+        if (snapshot) {
+          backups.push({
+            type,
+            path: filePath,
+            tick: snapshot.tick,
+            timestamp: snapshot.timestamp,
+          })
+        }
+      } catch {
+        // Ignora backup corrotti
+      }
     }
   }
 
@@ -516,18 +561,12 @@ export function listAvailableBackups(): { type: BackupType; key: string; tick: n
 }
 
 /**
- * Recupera un backup specifico per chiave.
+ * Recupera un backup specifico per path.
  */
-export function loadBackup(key: string): WorldSnapshot | null {
-  if (typeof localStorage === 'undefined') return null
-
+export function loadBackup(filePath: string): WorldSnapshot | null {
   try {
-    const data = localStorage.getItem(key)
-    if (!data) return null
-
-    const snapshot = decompressSnapshot(data)
-    if (!validateSnapshot(snapshot)) return null
-
+    const snapshot = loadSnapshotFromFile(filePath)
+    if (!snapshot || !validateSnapshot(snapshot)) return null
     return snapshot
   } catch {
     return null
@@ -616,55 +655,43 @@ function validateSnapshot(snapshot: WorldSnapshot): boolean {
   return validateWorldState(snapshot.world)
 }
 
-function compressSnapshot(snapshot: WorldSnapshot): string {
-  // Compressione semplice: rimuovi whitespace
-  return JSON.stringify(snapshot)
-}
+function loadSnapshotFromFile(filePath: string): WorldSnapshot | null {
+  if (!fs.existsSync(filePath)) return null
 
-function decompressSnapshot(data: string): WorldSnapshot {
   try {
-    return JSON.parse(data)
-  } catch {
-    throw new Error('Failed to decompress snapshot')
+    const fileData = fs.readFileSync(filePath)
+
+    let jsonData: string
+    if (filePath.endsWith('.gz')) {
+      jsonData = decompressDataSync(fileData)
+    } else {
+      jsonData = fileData.toString('utf-8')
+    }
+
+    return JSON.parse(jsonData)
+  } catch (error) {
+    console.warn(`[BackupSystem] Failed to load backup from ${filePath}:`, error)
+    return null
   }
 }
 
 function findLatestBackup(type: BackupType): WorldSnapshot | null {
-  if (typeof localStorage === 'undefined') return null
+  const dir = path.join(state.config.backupDir, type)
+  if (!fs.existsSync(dir)) return null
 
-  const prefix = `vael_${type}_`
-  let latestKey: string | null = null
-  let latestTimestamp = 0
+  const files = fs.readdirSync(dir)
+    .filter(f => f.endsWith('.json') || f.endsWith('.json.gz'))
+    .map(f => ({
+      name: f,
+      path: path.join(dir, f),
+      mtime: fs.statSync(path.join(dir, f)).mtime.getTime()
+    }))
+    .sort((a, b) => b.mtime - a.mtime) // Più recente prima
 
-  for (let i = 0; i < localStorage.length; i++) {
-    const key = localStorage.key(i)
-    if (!key || !key.startsWith(prefix)) continue
-
-    try {
-      const data = localStorage.getItem(key)
-      if (!data) continue
-
-      const snapshot = decompressSnapshot(data)
-      if (snapshot && snapshot.timestamp > latestTimestamp) {
-        latestTimestamp = snapshot.timestamp
-        latestKey = key
-      }
-    } catch {
-      // Ignora backup corrotti
-    }
-  }
-
-  if (latestKey) {
-    try {
-      const data = localStorage.getItem(latestKey)
-      if (data) {
-        const snapshot = decompressSnapshot(data)
-        if (validateSnapshot(snapshot)) {
-          return snapshot
-        }
-      }
-    } catch {
-      // Ignora
+  for (const file of files) {
+    const snapshot = loadSnapshotFromFile(file.path)
+    if (snapshot && validateSnapshot(snapshot)) {
+      return snapshot
     }
   }
 
@@ -672,33 +699,26 @@ function findLatestBackup(type: BackupType): WorldSnapshot | null {
 }
 
 function cleanupOldBackups(type: BackupType, maxToKeep: number): void {
-  if (typeof localStorage === 'undefined') return
+  const dir = path.join(state.config.backupDir, type)
+  if (!fs.existsSync(dir)) return
 
-  const prefix = `vael_${type}_`
-  const backups: { key: string; timestamp: number }[] = []
+  const files = fs.readdirSync(dir)
+    .filter(f => f.endsWith('.json') || f.endsWith('.json.gz'))
+    .map(f => ({
+      name: f,
+      path: path.join(dir, f),
+      mtime: fs.statSync(path.join(dir, f)).mtime.getTime()
+    }))
+    .sort((a, b) => b.mtime - a.mtime) // Più recente prima
 
-  for (let i = 0; i < localStorage.length; i++) {
-    const key = localStorage.key(i)
-    if (!key || !key.startsWith(prefix)) continue
-
+  // Rimuovi file in eccesso
+  for (let i = maxToKeep; i < files.length; i++) {
     try {
-      const data = localStorage.getItem(key)
-      if (!data) continue
-
-      const snapshot = decompressSnapshot(data)
-      backups.push({ key, timestamp: snapshot.timestamp })
-    } catch {
-      // Ignora backup corrotti, ma potresti voler rimuoverli
+      fs.unlinkSync(files[i].path)
+      console.log(`[BackupSystem] Cleaned up old ${type} backup: ${files[i].name}`)
+    } catch (error) {
+      console.warn(`[BackupSystem] Failed to delete ${files[i].path}:`, error)
     }
-  }
-
-  // Ordina per timestamp (più recente prima)
-  backups.sort((a, b) => b.timestamp - a.timestamp)
-
-  // Rimuovi backup in eccesso
-  for (let i = maxToKeep; i < backups.length; i++) {
-    localStorage.removeItem(backups[i].key)
-    console.log(`[BackupSystem] Cleaned up old ${type} backup: ${backups[i].key}`)
   }
 }
 
@@ -758,20 +778,58 @@ export function resetBackupSystem(): void {
  * ATTENZIONE: Operazione distruttiva!
  */
 export function clearAllBackups(): void {
-  if (typeof localStorage === 'undefined') return
+  const types: BackupType[] = ['quick', 'hourly', 'daily', 'weekly', 'emergency']
+  let totalDeleted = 0
 
-  const keysToRemove: string[] = []
+  for (const type of types) {
+    const dir = path.join(state.config.backupDir, type)
+    if (!fs.existsSync(dir)) continue
 
-  for (let i = 0; i < localStorage.length; i++) {
-    const key = localStorage.key(i)
-    if (key && key.startsWith('vael_')) {
-      keysToRemove.push(key)
+    const files = fs.readdirSync(dir).filter(f => f.endsWith('.json') || f.endsWith('.json.gz'))
+    for (const file of files) {
+      try {
+        fs.unlinkSync(path.join(dir, file))
+        totalDeleted++
+      } catch {
+        // Ignora errori
+      }
     }
   }
 
-  for (const key of keysToRemove) {
-    localStorage.removeItem(key)
+  console.log(`[BackupSystem] Cleared ${totalDeleted} backups`)
+}
+
+/**
+ * Ottieni dimensione totale backup su disco.
+ */
+export function getBackupDiskUsage(): { total: number; byType: Record<BackupType, number> } {
+  const byType: Record<BackupType, number> = {
+    memory: 0,
+    quick: 0,
+    hourly: 0,
+    daily: 0,
+    weekly: 0,
+    emergency: 0,
   }
 
-  console.log(`[BackupSystem] Cleared ${keysToRemove.length} backups`)
+  const types: BackupType[] = ['quick', 'hourly', 'daily', 'weekly', 'emergency']
+  let total = 0
+
+  for (const type of types) {
+    const dir = path.join(state.config.backupDir, type)
+    if (!fs.existsSync(dir)) continue
+
+    const files = fs.readdirSync(dir).filter(f => f.endsWith('.json') || f.endsWith('.json.gz'))
+    for (const file of files) {
+      try {
+        const stats = fs.statSync(path.join(dir, file))
+        byType[type] += stats.size
+        total += stats.size
+      } catch {
+        // Ignora errori
+      }
+    }
+  }
+
+  return { total, byType }
 }

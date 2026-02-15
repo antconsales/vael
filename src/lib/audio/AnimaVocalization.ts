@@ -36,6 +36,7 @@ export interface AnimaVoice {
   position: { x: number; y: number }
   hue: number
   generation: number
+  energy: number
   signals: VocalSignals
 }
 
@@ -166,8 +167,8 @@ export function synthesizeAnimaVoice(
 
   // Base frequency with slight detune variations
   const baseFreq = params.frequency
-  const detuneAmounts = [0, -5, 5, -10, 10]  // cents
-  const volumeWeights = [1.0, 0.5, 0.5, 0.25, 0.25]  // Relative volumes
+  const detuneAmounts = [0, -5, 5]
+  const volumeWeights = [1.0, 0.5, 0.5]
 
   for (let i = 0; i < 3; i++) {  // Only 3 layers for efficiency
     const osc = ctx.createOscillator()

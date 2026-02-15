@@ -41,15 +41,11 @@ export interface CameraState {
   zoom: number
   mode: CameraMode
   targetId: string | null
-  transitionProgress: number
   lastModeChange: number
-  momentum: { x: number; y: number }
-  // New fields for dynamic streaming modes
-  spiralAngle: number           // Current angle in spiral sweep
-  spiralRadius: number          // Current radius in spiral sweep
-  patrolPoints: Array<{ x: number; y: number }>  // Points to patrol between
-  currentPatrolIndex: number    // Current patrol target index
-  predictedTargetPos: { x: number; y: number } | null  // Predicted position for smooth following
+  spiralAngle: number
+  spiralRadius: number
+  patrolPoints: Array<{ x: number; y: number }>
+  currentPatrolIndex: number
 }
 
 export interface InterestPoint {
@@ -109,13 +105,13 @@ export interface CameraConfig {
 // ============================================================================
 
 const DEFAULT_CONFIG: CameraConfig = {
-  // STREAMING OPTIMIZED: Ritmo più dinamico per mantenere attenzione
-  overviewInterval: 600,         // ~20 seconds between overviews (più frequente per varietà!)
-  overviewDuration: 180,         // ~6 seconds for overview (rapido, poi action)
-  minFocusDuration: 120,         // 4 seconds min (molto dinamico!)
-  maxFocusDuration: 360,         // 12 seconds max (più switch, più intrattenimento)
+  // CINEMATIC: Longer holds for contemplative documentary feel
+  overviewInterval: 900,         // ~30 seconds between overviews
+  overviewDuration: 240,         // ~8 seconds for overview
+  minFocusDuration: 300,         // 10 seconds min - time to appreciate subjects
+  maxFocusDuration: 600,         // 20 seconds max - natural attention span
 
-  smoothingFactor: 0.18,         // Fast & fluid - camera reach target quickly for dynamic feel
+  smoothingFactor: 0.04,         // Ultra smooth cinematic glide
 
   overviewZoom: 1.2,             // Wide view - mostra tutto l'universo drammaticamente
   standardZoom: 2.5,             // Standard - slightly wider to see more context
@@ -165,18 +161,20 @@ let config: CameraConfig = { ...DEFAULT_CONFIG }
 let camera: CameraState = {
   x: 0,
   y: 0,
-  zoom: 3.0,  // Start at standard zoom (see Animae clearly)
+  zoom: 3.0,
   mode: 'contemplative',
   targetId: null,
-  transitionProgress: 1,
   lastModeChange: 0,
-  momentum: { x: 0, y: 0 },
   spiralAngle: 0,
   spiralRadius: 30,
   patrolPoints: [],
   currentPatrolIndex: 0,
-  predictedTargetPos: null,
 }
+
+// Momentum-based camera movement for natural feel
+let velocityX = 0
+let velocityY = 0
+let velocityZoom = 0
 
 // Target state - camera smoothly moves toward this
 let target = {
@@ -320,36 +318,54 @@ interface AnimaData {
 }
 
 /**
- * Find center of population density
- * Filters out invalid positions (NaN, undefined, Infinity)
+ * Find density-weighted center of population.
+ * Each anima's contribution is weighted by how many neighbors it has nearby,
+ * so the camera gravitates toward clusters, not empty space between groups.
  */
 function findPopulationCenter(animae: AnimaData[]): { x: number; y: number } | null {
   if (animae.length === 0) return null
 
-  // Filter only valid positions
   const validAnimae = animae.filter(a =>
     Number.isFinite(a.x) && Number.isFinite(a.y)
   )
 
   if (validAnimae.length === 0) return null
 
-  // Find clusters by averaging positions
-  let sumX = 0, sumY = 0
-  for (const a of validAnimae) {
-    sumX += a.x
-    sumY += a.y
+  // For small populations, simple average works fine
+  if (validAnimae.length <= 5) {
+    let sumX = 0, sumY = 0
+    for (const a of validAnimae) { sumX += a.x; sumY += a.y }
+    return { x: sumX / validAnimae.length, y: sumY / validAnimae.length }
   }
+
+  // For larger populations, weight by neighbor density
+  const NEIGHBOR_RADIUS = 15
+  const NEIGHBOR_RADIUS_SQ = NEIGHBOR_RADIUS * NEIGHBOR_RADIUS
+  let weightedSumX = 0, weightedSumY = 0, totalWeight = 0
+
+  for (const a of validAnimae) {
+    let neighbors = 0
+    for (const b of validAnimae) {
+      if (a === b) continue
+      const dx = a.x - b.x, dy = a.y - b.y
+      if (dx * dx + dy * dy < NEIGHBOR_RADIUS_SQ) {
+        neighbors++
+      }
+    }
+    const weight = 1 + neighbors
+    weightedSumX += a.x * weight
+    weightedSumY += a.y * weight
+    totalWeight += weight
+  }
+
+  if (totalWeight === 0) return null
 
   const result = {
-    x: sumX / validAnimae.length,
-    y: sumY / validAnimae.length,
+    x: weightedSumX / totalWeight,
+    y: weightedSumY / totalWeight,
   }
 
-  // Final safety check
-  if (!Number.isFinite(result.x) || !Number.isFinite(result.y)) {
-    return null
-  }
-
+  if (!Number.isFinite(result.x) || !Number.isFinite(result.y)) return null
   return result
 }
 
@@ -467,7 +483,7 @@ function findInterestingClusters(animae: AnimaData[], minClusters: number = 3): 
  * Predict where a moving anima will be based on recent movement
  * Clamped to prevent overshoot when direction changes rapidly
  */
-function predictAnimaPosition(anima: AnimaData, animae: AnimaData[], previousPositions: Map<string, { x: number; y: number }>): { x: number; y: number } {
+function predictAnimaPosition(anima: AnimaData, previousPositions: Map<string, { x: number; y: number }>): { x: number; y: number } {
   // Validate input position
   if (!Number.isFinite(anima.x) || !Number.isFinite(anima.y)) {
     return { x: 0, y: 0 }
@@ -536,13 +552,183 @@ function updateZoomAnimation(): void {
 }
 
 /**
- * Pick next target - prioritizes populated areas and interesting events
- * STREAMING OPTIMIZED: Più dinamico e vario
+ * Update target position/zoom for the current camera mode.
+ * Single source of truth - no duplication.
+ */
+function updateCurrentMode(animae: AnimaData[]): void {
+  switch (camera.mode) {
+    case 'zoom_chase': {
+      if (!camera.targetId) break
+      const followed = animae.find(a => a.id === camera.targetId)
+      if (!followed) { ticksSinceModeChange = config.maxFocusDuration; break }
+      const predicted = predictAnimaPosition(followed, previousAnimaePositions)
+      target.x = predicted.x
+      target.y = predicted.y
+      const progress = Math.min(1, ticksSinceModeChange / config.minFocusDuration)
+      const eased = progress < 0.5 ? 2 * progress * progress : 1 - Math.pow(-2 * progress + 2, 2) / 2
+      target.zoom = config.standardZoom + (config.closeupZoom - config.standardZoom) * eased
+      break
+    }
+
+    case 'wide_to_close': {
+      if (!camera.targetId) break
+      const followed = animae.find(a => a.id === camera.targetId)
+      if (!followed) { ticksSinceModeChange = config.maxFocusDuration; break }
+      target.x = followed.x
+      target.y = followed.y
+      // Cinematic push-in: overview -> closeup over full duration
+      const progress = Math.min(1, ticksSinceModeChange / config.maxFocusDuration)
+      const eased = progress < 0.5 ? 2 * progress * progress : 1 - Math.pow(-2 * progress + 2, 2) / 2
+      target.zoom = config.overviewZoom + (config.closeupZoom - config.overviewZoom) * eased
+      break
+    }
+
+    case 'dramatic_follow': {
+      if (!camera.targetId) break
+      const followed = animae.find(a => a.id === camera.targetId)
+      if (!followed) { ticksSinceModeChange = config.maxFocusDuration; break }
+      target.x = followed.x
+      target.y = followed.y
+      const progress = Math.min(1, ticksSinceModeChange / config.minFocusDuration)
+      target.zoom = config.standardZoom + (config.closeupZoom - config.standardZoom) * progress
+      break
+    }
+
+    case 'follow': {
+      if (!camera.targetId) break
+      const followed = animae.find(a => a.id === camera.targetId)
+      if (!followed) { ticksSinceModeChange = config.maxFocusDuration; break }
+      target.x = followed.x
+      target.y = followed.y
+      break
+    }
+
+    case 'spiral_sweep': {
+      const center = findPopulationCenter(animae)
+      if (!center) break
+      camera.spiralAngle += 0.02
+      const radiusPulse = Math.sin(ticksSinceModeChange * 0.05) * 10
+      target.x = center.x + Math.cos(camera.spiralAngle) * (camera.spiralRadius + radiusPulse)
+      target.y = center.y + Math.sin(camera.spiralAngle) * (camera.spiralRadius + radiusPulse)
+      target.zoom = config.standardZoom * 0.8
+      break
+    }
+
+    case 'cluster_follow': {
+      const denseArea = findDenseArea(animae)
+      if (!denseArea || denseArea.density < 2) {
+        ticksSinceModeChange = config.maxFocusDuration
+        break
+      }
+      target.x = denseArea.x
+      target.y = denseArea.y
+      const densityZoomFactor = Math.max(0.6, Math.min(1.2, 1 / Math.log10(denseArea.density + 1)))
+      target.zoom = config.standardZoom * densityZoomFactor
+      break
+    }
+
+    case 'patrol': {
+      if (camera.patrolPoints.length === 0) break
+      const pt = camera.patrolPoints[camera.currentPatrolIndex]
+      target.x = pt.x
+      target.y = pt.y
+      target.zoom = config.standardZoom
+      const dist = Math.sqrt((camera.x - pt.x) ** 2 + (camera.y - pt.y) ** 2)
+      if (dist < 5 && ticksSinceModeChange > 60) {
+        camera.currentPatrolIndex = (camera.currentPatrolIndex + 1) % camera.patrolPoints.length
+      }
+      break
+    }
+
+    case 'population_sweep': {
+      const denseArea = findDenseArea(animae)
+      if (denseArea && denseArea.density >= 2) {
+        target.x = denseArea.x
+        target.y = denseArea.y
+        target.zoom = config.standardZoom
+      } else {
+        camera.mode = 'contemplative'
+      }
+      break
+    }
+
+    case 'contemplative': {
+      const center = findPopulationCenter(animae)
+      if (center) {
+        target.x = center.x
+        target.y = center.y
+      }
+      break
+    }
+  }
+}
+
+/**
+ * Select a random camera mode after overview, weighted toward tracking modes.
+ * 55% individual tracking, 15% cluster, 30% ambient.
+ */
+function selectPostOverviewMode(animae: AnimaData[], tick: number): void {
+  isDramaticMode = false
+  const rand = Math.random()
+
+  if (rand < 0.20 && animae.length > 0) {
+    camera.mode = 'zoom_chase'
+  } else if (rand < 0.40 && animae.length > 0) {
+    camera.mode = 'dramatic_follow'
+  } else if (rand < 0.55 && animae.length > 0) {
+    camera.mode = 'follow'
+  } else if (rand < 0.70) {
+    camera.mode = 'cluster_follow'
+  } else if (rand < 0.80) {
+    camera.mode = 'contemplative'
+  } else if (rand < 0.90) {
+    camera.mode = 'population_sweep'
+  } else {
+    if (Math.random() < 0.5) {
+      camera.mode = 'spiral_sweep'
+      camera.spiralAngle = 0
+      camera.spiralRadius = 30
+    } else {
+      const clusters = findInterestingClusters(animae, 3)
+      if (clusters.length >= 2) {
+        camera.mode = 'patrol'
+        camera.patrolPoints = clusters.map(c => ({ x: c.x, y: c.y }))
+        camera.currentPatrolIndex = 0
+      } else {
+        camera.mode = 'contemplative'
+      }
+    }
+  }
+
+  // For tracking modes, pick the most interesting anima
+  if (['zoom_chase', 'dramatic_follow', 'follow', 'wide_to_close'].includes(camera.mode) && animae.length > 0) {
+    const scored = animae.map(a => ({
+      ...a,
+      score: (a.energy / 100) * 0.3 +
+             (Math.min(a.age, 500) / 500) * 0.3 +
+             (Math.min(a.generation, 20) / 20) * 0.2 +
+             Math.random() * 0.2,
+    })).sort((a, b) => b.score - a.score)
+    camera.targetId = scored[0].id
+    target.x = scored[0].x
+    target.y = scored[0].y
+    target.zoom = config.standardZoom
+  } else {
+    camera.targetId = null
+  }
+
+  camera.lastModeChange = tick
+  ticksSinceModeChange = 0
+}
+
+/**
+ * Pick next target - prioritizes populated areas and interesting events.
+ * Uses single updateCurrentMode() for all mode-specific logic (no duplication).
  */
 function chooseNextTarget(animae: AnimaData[], tick: number): void {
   cleanupInterestPoints(tick)
 
-  // Check for overview time - PIÙ FREQUENTE per streaming
+  // Check for overview time
   if (ticksSinceOverview >= config.overviewInterval) {
     ticksSinceOverview = 0
     ticksSinceModeChange = 0
@@ -551,10 +737,9 @@ function chooseNextTarget(animae: AnimaData[], tick: number): void {
     target.x = center?.x ?? (config.worldBounds.minX + config.worldBounds.maxX) / 2
     target.y = center?.y ?? (config.worldBounds.minY + config.worldBounds.maxY) / 2
 
-    // Decidi casualmente tra overview normale e zoom_reveal drammatico
     if (Math.random() < 0.4) {
       camera.mode = 'zoom_reveal'
-      startZoomAnimation(camera.zoom, config.overviewZoom, 180) // 6 secondi di zoom out
+      startZoomAnimation(camera.zoom, config.overviewZoom, 180)
       isDramaticMode = true
     } else {
       camera.mode = 'overview'
@@ -565,286 +750,62 @@ function chooseNextTarget(animae: AnimaData[], tick: number): void {
     return
   }
 
-  // In overview mode, wait for duration to complete
+  // In overview mode, wait for duration to complete then transition
   if (camera.mode === 'overview' || camera.mode === 'zoom_reveal') {
-    if (ticksSinceModeChange < config.overviewDuration) {
-      return // Stay in overview
-    }
-    // Overview done, switch to DYNAMIC STREAMING MODES for maximum entertainment
-    isDramaticMode = false
-    const rand = Math.random()
-
-    // STREAMING OPTIMIZED: More varied, cinematic mode selection
-    if (rand < 0.15 && animae.length > 0) {
-      // Zoom chase - dramatic close-up follow with progressive zoom
-      camera.mode = 'zoom_chase'
-    } else if (rand < 0.30 && animae.length > 0) {
-      camera.mode = 'dramatic_follow'
-    } else if (rand < 0.45) {
-      // Spiral sweep - hypnotic circular motion around population
-      camera.mode = 'spiral_sweep'
-      camera.spiralAngle = 0
-      camera.spiralRadius = 30
-    } else if (rand < 0.60) {
-      camera.mode = 'population_sweep'
-    } else if (rand < 0.75) {
-      // Cluster follow - track densest population cluster dynamically
-      camera.mode = 'cluster_follow'
-    } else if (rand < 0.85) {
-      // Patrol mode - visit multiple interesting locations
-      const clusters = findInterestingClusters(animae, 3)
-      if (clusters.length >= 2) {
-        camera.mode = 'patrol'
-        camera.patrolPoints = clusters.map(c => ({ x: c.x, y: c.y }))
-        camera.currentPatrolIndex = 0
-      } else {
-        camera.mode = 'contemplative'
-      }
-    } else {
-      camera.mode = 'contemplative'
-    }
-    camera.lastModeChange = tick
-    ticksSinceModeChange = 0
+    if (ticksSinceModeChange < config.overviewDuration) return
+    selectPostOverviewMode(animae, tick)
+    return
   }
 
-  // Check if we should switch target (only after minimum focus time)
+  // Not yet time to switch? Just update current mode
   if (ticksSinceModeChange < config.minFocusDuration) {
-    // === NEW STREAMING MODES ===
-
-    // ZOOM_CHASE: Follow with dramatic zoom progression + prediction
-    if (camera.mode === 'zoom_chase' && camera.targetId) {
-      const followed = animae.find(a => a.id === camera.targetId)
-      if (followed) {
-        // Predictive tracking for smoother follow
-        const predicted = predictAnimaPosition(followed, animae, previousAnimaePositions)
-        target.x = predicted.x
-        target.y = predicted.y
-
-        // Dramatic zoom: wide → ultra close
-        const progress = ticksSinceModeChange / config.minFocusDuration
-        const easedProgress = progress < 0.5 ? 2*progress*progress : 1 - Math.pow(-2*progress+2, 2)/2
-        target.zoom = config.standardZoom + (config.closeupZoom - config.standardZoom) * easedProgress
-      } else {
-        ticksSinceModeChange = config.minFocusDuration
-      }
-    }
-    // SPIRAL_SWEEP: Hypnotic circular camera movement around population center
-    else if (camera.mode === 'spiral_sweep') {
-      const center = findPopulationCenter(animae)
-      if (center) {
-        // Increment spiral angle for smooth rotation
-        camera.spiralAngle += 0.02 // ~1 full rotation per 314 ticks (~10 seconds)
-
-        // Pulsing radius for dynamic movement
-        const radiusPulse = Math.sin(ticksSinceModeChange * 0.05) * 10
-        const currentRadius = camera.spiralRadius + radiusPulse
-
-        target.x = center.x + Math.cos(camera.spiralAngle) * currentRadius
-        target.y = center.y + Math.sin(camera.spiralAngle) * currentRadius
-        target.zoom = config.standardZoom * 0.8 // Slightly wider for orbital view
-      }
-    }
-    // CLUSTER_FOLLOW: Dynamically frame densest cluster with auto-zoom
-    else if (camera.mode === 'cluster_follow') {
-      const denseArea = findDenseArea(animae)
-      if (denseArea && denseArea.density >= 2) {
-        target.x = denseArea.x
-        target.y = denseArea.y
-
-        // Auto-zoom based on cluster density: more animae = zoom out to fit all
-        // density 2-5 = closeup, density 10+ = standard, density 20+ = wide
-        const densityZoomFactor = Math.max(0.6, Math.min(1.2, 1 / Math.log10(denseArea.density + 1)))
-        target.zoom = config.standardZoom * densityZoomFactor
-      } else {
-        // No cluster found, switch mode early
-        ticksSinceModeChange = config.minFocusDuration
-      }
-    }
-    // PATROL: Visit multiple interesting locations in sequence
-    else if (camera.mode === 'patrol' && camera.patrolPoints.length > 0) {
-      const currentPoint = camera.patrolPoints[camera.currentPatrolIndex]
-      target.x = currentPoint.x
-      target.y = currentPoint.y
-      target.zoom = config.standardZoom
-
-      // Check if close enough to current patrol point, then move to next
-      const distance = Math.sqrt((camera.x - currentPoint.x)**2 + (camera.y - currentPoint.y)**2)
-      if (distance < 5 && ticksSinceModeChange > 60) { // Reached point and waited 2 seconds
-        camera.currentPatrolIndex = (camera.currentPatrolIndex + 1) % camera.patrolPoints.length
-      }
-    }
-    // DRAMATIC_FOLLOW: segue con zoom progressivo (existing)
-    else if (camera.mode === 'dramatic_follow' && camera.targetId) {
-      const followed = animae.find(a => a.id === camera.targetId)
-      if (followed) {
-        target.x = followed.x
-        target.y = followed.y
-        // Zoom progressivo: inizia standard, va a closeup
-        const progress = ticksSinceModeChange / config.minFocusDuration
-        target.zoom = config.standardZoom + (config.closeupZoom - config.standardZoom) * progress
-      } else {
-        ticksSinceModeChange = config.minFocusDuration
-      }
-    }
-    // If following, update target position smoothly
-    else if (camera.mode === 'follow' && camera.targetId) {
-      const followed = animae.find(a => a.id === camera.targetId)
-      if (followed) {
-        target.x = followed.x
-        target.y = followed.y
-      } else {
-        // Target anima died/disappeared - find new one immediately
-        ticksSinceModeChange = config.minFocusDuration
-      }
-    }
-    // POPULATION_SWEEP: panoramica lenta su aree dense
-    else if (camera.mode === 'population_sweep') {
-      const denseArea = findDenseArea(animae)
-      if (denseArea && denseArea.density >= 2) {
-        // Pan lentamente verso l'area densa
-        target.x = denseArea.x
-        target.y = denseArea.y
-        target.zoom = config.standardZoom
-      } else {
-        // Se non trova aree dense, passa a contemplative
-        camera.mode = 'contemplative'
-      }
-    }
-    else if (camera.mode === 'contemplative') {
-      // SEMPRE usa population center in contemplative mode - segue TUTTE le anime
-      const center = findPopulationCenter(animae)
-      if (center) {
-        target.x = center.x
-        target.y = center.y
-      }
-    }
-    return // Stay on current target
+    updateCurrentMode(animae)
+    return
   }
 
-  // Time to maybe pick a new target
-  // STREAMING: switch più frequente per mantenere interesse
+  // Check if we should switch target
   const shouldSwitch = ticksSinceModeChange >= config.maxFocusDuration ||
                        (ticksSinceModeChange >= config.minFocusDuration && Math.random() < 0.005)
 
   if (!shouldSwitch) {
-    // Keep following current target if applicable
-    // === NEW MODES CONTINUATION ===
-    if (camera.mode === 'zoom_chase' && camera.targetId) {
-      const followed = animae.find(a => a.id === camera.targetId)
-      if (followed) {
-        const predicted = predictAnimaPosition(followed, animae, previousAnimaePositions)
-        target.x = predicted.x
-        target.y = predicted.y
-        // Hold at max zoom after progression completes
-        target.zoom = config.closeupZoom
-      } else {
-        ticksSinceModeChange = config.maxFocusDuration
-      }
-    }
-    else if (camera.mode === 'spiral_sweep') {
-      const center = findPopulationCenter(animae)
-      if (center) {
-        camera.spiralAngle += 0.02
-        const radiusPulse = Math.sin(ticksSinceModeChange * 0.05) * 10
-        const currentRadius = camera.spiralRadius + radiusPulse
-        target.x = center.x + Math.cos(camera.spiralAngle) * currentRadius
-        target.y = center.y + Math.sin(camera.spiralAngle) * currentRadius
-        target.zoom = config.standardZoom * 0.8
-      }
-    }
-    else if (camera.mode === 'cluster_follow') {
-      const denseArea = findDenseArea(animae)
-      if (denseArea && denseArea.density >= 2) {
-        target.x = denseArea.x
-        target.y = denseArea.y
-        const densityZoomFactor = Math.max(0.6, Math.min(1.2, 1 / Math.log10(denseArea.density + 1)))
-        target.zoom = config.standardZoom * densityZoomFactor
-      }
-    }
-    else if (camera.mode === 'patrol' && camera.patrolPoints.length > 0) {
-      const currentPoint = camera.patrolPoints[camera.currentPatrolIndex]
-      target.x = currentPoint.x
-      target.y = currentPoint.y
-      const distance = Math.sqrt((camera.x - currentPoint.x)**2 + (camera.y - currentPoint.y)**2)
-      if (distance < 5 && ticksSinceModeChange > 60) {
-        camera.currentPatrolIndex = (camera.currentPatrolIndex + 1) % camera.patrolPoints.length
-      }
-    }
-    // === EXISTING MODES ===
-    else if (camera.mode === 'dramatic_follow' && camera.targetId) {
-      const followed = animae.find(a => a.id === camera.targetId)
-      if (followed) {
-        target.x = followed.x
-        target.y = followed.y
-        // Continue zoom progression
-        const progress = ticksSinceModeChange / config.minFocusDuration
-        target.zoom = config.standardZoom + (config.closeupZoom - config.standardZoom) * progress
-      } else {
-        ticksSinceModeChange = config.maxFocusDuration
-      }
-    }
-    else if (camera.mode === 'follow' && camera.targetId) {
-      const followed = animae.find(a => a.id === camera.targetId)
-      if (followed) {
-        target.x = followed.x
-        target.y = followed.y
-      } else {
-        // Target died - force switch
-        ticksSinceModeChange = config.maxFocusDuration
-      }
-    }
-    else if (camera.mode === 'population_sweep') {
-      // Continue sweeping
-      const denseArea = findDenseArea(animae)
-      if (denseArea && denseArea.density >= 2) {
-        target.x = denseArea.x
-        target.y = denseArea.y
-      }
-    }
-    else if (camera.mode === 'contemplative') {
-      // SEMPRE usa population center - segue TUTTE le anime, non solo un piccolo cluster
-      const center = findPopulationCenter(animae)
-      if (center) {
-        target.x = center.x
-        target.y = center.y
-      }
-    }
+    updateCurrentMode(animae)
     return
   }
 
-  // Look for high priority events
+  // === TIME TO PICK A NEW TARGET ===
+
+  // Priority 1: High priority events (births, deaths, rituals, etc.)
   const validEvents = interestPoints
     .filter(p => tick - p.createdAt < p.duration * 0.7)
     .sort((a, b) => b.priority - a.priority)
 
-  if (validEvents.length > 0 && validEvents[0].priority > 0.7) {
+  if (validEvents.length > 0 && validEvents[0].priority >= 0.6) {
     const event = validEvents[0]
     target.x = event.x
     target.y = event.y
     target.zoom = config.standardZoom
-    camera.mode = 'contemplative'
-    camera.targetId = null
+
+    // Very high priority events get dramatic wide_to_close
+    if (event.priority >= 0.85 && animae.length > 0) {
+      const nearest = animae.reduce((best, a) => {
+        const d = (a.x - event.x) ** 2 + (a.y - event.y) ** 2
+        return d < best.d ? { a, d } : best
+      }, { a: animae[0], d: Infinity })
+      camera.mode = 'wide_to_close'
+      camera.targetId = nearest.a.id
+      target.zoom = config.overviewZoom
+    } else {
+      camera.mode = 'contemplative'
+      camera.targetId = null
+    }
+
     camera.lastModeChange = tick
     ticksSinceModeChange = 0
     return
   }
 
-  // Find dense population area
-  const denseArea = findDenseArea(animae)
-  if (denseArea && denseArea.density >= 2) {  // Accept any cluster of 2+ Animae
-    target.x = denseArea.x
-    target.y = denseArea.y
-    target.zoom = config.standardZoom
-    camera.mode = 'contemplative'
-    camera.targetId = null
-    camera.lastModeChange = tick
-    ticksSinceModeChange = 0
-    return
-  }
-
-  // Pick an interesting anima to follow - STREAMING: più varietà nelle modalità
+  // Priority 2: Pick an interesting anima to follow
   if (animae.length > 0) {
-    // Score animae by interest
     const scored = animae.map(a => ({
       ...a,
       score: (a.energy / 100) * 0.3 +
@@ -857,32 +818,25 @@ function chooseNextTarget(animae: AnimaData[], tick: number): void {
     target.x = chosen.x
     target.y = chosen.y
 
-    // STREAMING OPTIMIZED: Scegli modalità casualmente con più varietà cinematica
+    // Weight toward individual tracking modes
     const rand = Math.random()
-    if (rand < 0.25) {
-      // Zoom chase con tracking predittivo
+    if (rand < 0.30) {
       camera.mode = 'zoom_chase'
       camera.targetId = chosen.id
-      target.zoom = config.standardZoom
-    } else if (rand < 0.50) {
+    } else if (rand < 0.55) {
       camera.mode = 'dramatic_follow'
       camera.targetId = chosen.id
-      target.zoom = config.standardZoom
-    } else if (rand < 0.70) {
-      // Cluster follow invece di singola anima
-      camera.mode = 'cluster_follow'
-      camera.targetId = null
-      const denseArea = findDenseArea(animae)
-      if (denseArea) {
-        target.x = denseArea.x
-        target.y = denseArea.y
-      }
-    } else {
+    } else if (rand < 0.75) {
       camera.mode = 'follow'
       camera.targetId = chosen.id
-      target.zoom = config.standardZoom
+    } else {
+      camera.mode = 'cluster_follow'
+      camera.targetId = null
+      const dense = findDenseArea(animae)
+      if (dense) { target.x = dense.x; target.y = dense.y }
     }
 
+    target.zoom = config.standardZoom
     camera.lastModeChange = tick
     ticksSinceModeChange = 0
     return
@@ -905,15 +859,28 @@ function chooseNextTarget(animae: AnimaData[], tick: number): void {
 // ============================================================================
 
 /**
- * Simple exponential smoothing - no double interpolation!
+ * Momentum-based camera movement for natural, cinematic feel.
+ * Camera accelerates toward target, cruises, then decelerates.
  */
 function smoothStep(): void {
-  const factor = config.smoothingFactor
+  const DAMPING = 0.92
+  const ACCELERATION = 0.008
+  const ZOOM_ACCEL = 0.004
 
-  // Single smooth interpolation toward target
-  camera.x += (target.x - camera.x) * factor
-  camera.y += (target.y - camera.y) * factor
-  camera.zoom += (target.zoom - camera.zoom) * factor * 0.5 // Zoom changes even slower
+  // Accelerate toward target
+  velocityX += (target.x - camera.x) * ACCELERATION
+  velocityY += (target.y - camera.y) * ACCELERATION
+  velocityZoom += (target.zoom - camera.zoom) * ZOOM_ACCEL
+
+  // Apply damping for natural deceleration
+  velocityX *= DAMPING
+  velocityY *= DAMPING
+  velocityZoom *= DAMPING
+
+  // Apply velocity
+  camera.x += velocityX
+  camera.y += velocityY
+  camera.zoom += velocityZoom
 
   // Clamp to world bounds with padding
   const padding = 30
@@ -921,8 +888,6 @@ function smoothStep(): void {
     Math.min(config.worldBounds.maxX + padding, camera.x))
   camera.y = Math.max(config.worldBounds.minY - padding,
     Math.min(config.worldBounds.maxY + padding, camera.y))
-
-  // Clamp zoom
   camera.zoom = Math.max(0.5, Math.min(4, camera.zoom))
 }
 
@@ -1110,22 +1075,22 @@ export function resetCamera(initialPosition?: { x: number; y: number }): void {
   camera = {
     x: startX,
     y: startY,
-    zoom: 3.0,  // Start at standard zoom (see Animae clearly)
+    zoom: 3.0,
     mode: 'contemplative',
     targetId: null,
-    transitionProgress: 1,
     lastModeChange: 0,
-    momentum: { x: 0, y: 0 },
     spiralAngle: 0,
     spiralRadius: 30,
     patrolPoints: [],
     currentPatrolIndex: 0,
-    predictedTargetPos: null,
   }
   target = { x: startX, y: startY, zoom: 3.0 }
   interestPoints = []
   ticksSinceOverview = 0
-  ticksSinceModeChange = 0  // Start at 0 so camera updates target immediately in contemplative mode
+  ticksSinceModeChange = 0
   isAutoPilot = true
+  velocityX = 0
+  velocityY = 0
+  velocityZoom = 0
   previousAnimaePositions.clear()
 }

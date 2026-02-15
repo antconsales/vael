@@ -159,38 +159,67 @@ export function useWorldAudio(): UseWorldAudioReturn {
 
 /**
  * Auto-initializing hook - starts audio on first user interaction
- * Use this for pages where audio should always be on (like /observe)
+ *
+ * Chrome autoplay policy requires REAL user gestures:
+ * - click, mousedown, pointerdown, pointerup
+ * - keydown, keyup
+ * - touchstart, touchend
+ *
+ * mousemove/mouseenter do NOT count as user gestures!
  */
 export function useWorldAudioAutoStart(): UseWorldAudioReturn {
   const audio = useWorldAudio()
   const initAttempted = useRef(false)
+  const listenersAdded = useRef(false)
 
   useEffect(() => {
-    if (initAttempted.current || audio.isInitialized) return
+    // Skip if already initialized or listeners already added
+    if (audio.isInitialized || listenersAdded.current) return
 
-    // Initialize on any user interaction
     const initOnInteraction = async () => {
       if (initAttempted.current) return
       initAttempted.current = true
 
-      await audio.init()
+      console.log('[useWorldAudio] User gesture detected, initializing audio...')
 
-      // Remove listeners after init
-      document.removeEventListener('click', initOnInteraction)
-      document.removeEventListener('keydown', initOnInteraction)
-      document.removeEventListener('touchstart', initOnInteraction)
+      try {
+        const success = await audio.init()
+        console.log('[useWorldAudio] Audio init result:', success)
+
+        if (success) {
+          removeListeners()
+        } else {
+          initAttempted.current = false
+        }
+      } catch (e) {
+        console.error('[useWorldAudio] Init error:', e)
+        initAttempted.current = false
+      }
     }
 
+    const removeListeners = () => {
+      // Real user gestures only (Chrome autoplay policy)
+      document.removeEventListener('click', initOnInteraction)
+      document.removeEventListener('mousedown', initOnInteraction)
+      document.removeEventListener('pointerdown', initOnInteraction)
+      document.removeEventListener('keydown', initOnInteraction)
+      document.removeEventListener('touchstart', initOnInteraction)
+      document.removeEventListener('touchend', initOnInteraction)
+      listenersAdded.current = false
+    }
+
+    // Only REAL user gestures that satisfy Chrome autoplay policy
+    console.log('[useWorldAudio] Waiting for user gesture to enable audio...')
     document.addEventListener('click', initOnInteraction)
+    document.addEventListener('mousedown', initOnInteraction)
+    document.addEventListener('pointerdown', initOnInteraction)
     document.addEventListener('keydown', initOnInteraction)
     document.addEventListener('touchstart', initOnInteraction)
+    document.addEventListener('touchend', initOnInteraction)
+    listenersAdded.current = true
 
-    return () => {
-      document.removeEventListener('click', initOnInteraction)
-      document.removeEventListener('keydown', initOnInteraction)
-      document.removeEventListener('touchstart', initOnInteraction)
-    }
-  }, [audio])
+    return removeListeners
+  }, [audio.isInitialized, audio.init])
 
   return audio
 }

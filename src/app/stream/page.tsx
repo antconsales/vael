@@ -230,7 +230,7 @@ function StreamPageContent() {
     narrative: false,
   }
 
-  // Cinematic Camera System
+  // Cinematic Camera System - update on new snapshot data
   useEffect(() => {
     if (!snapshot || !stats) return
 
@@ -239,15 +239,17 @@ function StreamPageContent() {
       updateWorldBounds(snapshot.bounds)
     }
 
-    // Prepare animae data for camera
-    const animaeForCamera = snapshot.animae.slice(0, 50).map(a => ({
-      id: a.id,
-      x: a.position.x,
-      y: a.position.y,
-      energy: a.energy,
-      age: a.age || 0,
-      generation: a.generation,
-    }))
+    // Prepare animae data for camera (filter by energy only - state check was too strict)
+    const animaeForCamera = snapshot.animae
+      .filter(a => a.energy > 0 && a.position && a.position.x != null && a.position.y != null)
+      .map(a => ({
+        id: a.id,
+        x: a.position.x,
+        y: a.position.y,
+        energy: a.energy,
+        age: a.age || 0,
+        generation: a.generation,
+      }))
 
     // Tick the cinematic camera
     const newCameraState = tickCamera(animaeForCamera, cameraTickRef.current)
@@ -268,27 +270,43 @@ function StreamPageContent() {
     const lastStats = lastStatsRef.current
     if (!lastStats) return
 
-    // Birth = interesting event
+    // Birth: find youngest anima (the newborn) and focus camera there
     if (stats.population > lastStats.population) {
       const births = stats.population - lastStats.population
       if (births > 0 && snapshot?.animae.length) {
-        const randomAnima = snapshot.animae[Math.floor(Math.random() * snapshot.animae.length)]
-        registerInterest('birth', randomAnima.position.x, randomAnima.position.y, stats.tick || 0, { count: births })
+        const youngest = [...snapshot.animae]
+          .filter(a => a.age !== undefined && a.position)
+          .sort((a, b) => (a.age || 0) - (b.age || 0))
+        const newborn = youngest[0] || snapshot.animae[0]
+        if (newborn?.position) {
+          registerInterest('birth', newborn.position.x, newborn.position.y, stats.tick || 0, {
+            count: births,
+            isFirst: lastStats.population === 0,
+          })
+        }
       }
     }
 
-    // Death = interesting event
+    // Death: find oldest/lowest-energy anima as proxy for the deceased
     if (stats.population < lastStats.population) {
       const deaths = lastStats.population - stats.population
       if (deaths > 0 && snapshot?.animae.length) {
-        const randomAnima = snapshot.animae[Math.floor(Math.random() * snapshot.animae.length)]
-        registerInterest('death', randomAnima.position.x, randomAnima.position.y, stats.tick || 0, { count: deaths })
+        const weakest = [...snapshot.animae]
+          .filter(a => a.position)
+          .sort((a, b) => (a.energy || 0) - (b.energy || 0))
+        const dying = weakest[0] || snapshot.animae[0]
+        if (dying?.position) {
+          registerInterest('death', dying.position.x, dying.position.y, stats.tick || 0, { count: deaths })
+        }
       }
     }
 
-    // Era change = very interesting
+    // Era change = very interesting - center on population
     if (stats.era > lastStats.era) {
-      registerInterest('discovery', 0, 0, stats.tick || 0, { isFirst: true })
+      const centerAnima = snapshot?.animae[0]
+      const cx = centerAnima?.position?.x ?? 0
+      const cy = centerAnima?.position?.y ?? 0
+      registerInterest('discovery', cx, cy, stats.tick || 0, { isFirst: true })
     }
   }, [stats, snapshot])
 
@@ -588,6 +606,21 @@ function StreamPageContent() {
         />
       )}
 
+      {/* ========== DEBUG OVERLAY - MINIMALE ========== */}
+      {snapshot && (() => {
+        const alive = snapshot.animae.filter(a => a.energy > 0 && a.position);
+        const avgX = alive.length > 0 ? alive.reduce((sum, a) => sum + a.position.x, 0) / alive.length : 0;
+        const avgY = alive.length > 0 ? alive.reduce((sum, a) => sum + a.position.y, 0) / alive.length : 0;
+
+        return (
+          <div className="absolute top-4 right-4 bg-black/80 text-white p-3 rounded font-mono text-xs z-[9999]">
+            <div>Cam: ({cameraState.x.toFixed(0)}, {cameraState.y.toFixed(0)})</div>
+            <div>Avg: ({avgX.toFixed(0)}, {avgY.toFixed(0)})</div>
+            <div>Bounds: {snapshot.bounds.minX.toFixed(0)} to {snapshot.bounds.maxX.toFixed(0)}</div>
+          </div>
+        );
+      })()}
+
       {/* ========== STREAM OVERLAY ========== */}
 
       {/* Top Left: VAEL branding + Era + Date */}
@@ -726,19 +759,7 @@ function StreamPageContent() {
         </div>
       )}
 
-      {/* Audio enable hint - click anywhere to start */}
-      {!worldAudio.isInitialized && (
-        <div
-          className="absolute inset-0 flex items-center justify-center cursor-pointer z-50"
-          onClick={() => worldAudio.init()}
-        >
-          <div className="bg-black/70 backdrop-blur-md rounded-2xl px-8 py-6 border border-white/20 text-center animate-pulse">
-            <div className="text-4xl mb-3">🔊</div>
-            <p className="text-white/80 text-lg font-light">Click anywhere to enable audio</p>
-            <p className="text-white/40 text-sm mt-2">Ambient sounds & creature voices</p>
-          </div>
-        </div>
-      )}
+      {/* Audio auto-init on any interaction - no visible popup for streaming */}
     </div>
   )
 }

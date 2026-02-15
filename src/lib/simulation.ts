@@ -31,6 +31,8 @@ import {
   logEventsBatch,
 } from './db'
 import { TIME, PERSISTENCE } from './engine/constants'
+
+const DEBUG_SIM = process.env.NODE_ENV === 'development'
 import {
   initBackupSystem,
   tickBackup,
@@ -44,6 +46,13 @@ import {
   initChunkManager,
   getChunkManager,
 } from './engine/ChunkManager'
+import {
+  initPruningSystem,
+  tickPruning,
+  getPruningStats,
+  estimateWorldMemoryUsage,
+  type PruningStats,
+} from './engine/MemoryPruning'
 
 // ============================================================================
 // TYPES
@@ -89,11 +98,11 @@ export function getSimulation(): SimulationState {
 function initSimulation(): void {
   // Avoid double initialization
   if (getState()) {
-    console.log('[VAEL] Simulation already initialized')
+    if (DEBUG_SIM) console.log('[VAEL] Simulation already initialized')
     return
   }
 
-  console.log('[VAEL] Initializing simulation...')
+  if (DEBUG_SIM) console.log('[VAEL] Initializing simulation...')
 
   // Init database
   initDatabase()
@@ -104,33 +113,43 @@ function initSimulation(): void {
     hourlyIntervalMinutes: 60,
     enableCompression: true,
     onBackupComplete: (type, path) => {
-      console.log(`[VAEL] Backup completed: ${type} -> ${path}`)
+      if (DEBUG_SIM) console.log(`[VAEL] Backup completed: ${type} -> ${path}`)
     },
     onBackupError: (type, error) => {
       console.error(`[VAEL] Backup error (${type}):`, error.message)
     },
   })
 
+  // Init memory pruning system (critical for long-term stability)
+  initPruningSystem({
+    memoryCleanupInterval: 1000,      // Every 1000 ticks (~40 min)
+    eventCleanupInterval: 500,         // Every 500 ticks (~20 min)
+    databaseVacuumInterval: 10000,     // Every 10000 ticks (~7 hours)
+    eventLogRetentionInterval: 5000,   // Every 5000 ticks (~3.5 hours)
+    maxEventLogAge: 200000,            // Keep ~6 days of events
+    verbose: false,
+  })
+
   // Load existing world or create a new one
   let world = loadWorldState()
 
   if (!world) {
-    console.log('[VAEL] No database world found, trying backup recovery...')
+    if (DEBUG_SIM) console.log('[VAEL] No database world found, trying backup recovery...')
 
     // Try to recover from backup
     const recovered = recoverWorld()
     if (recovered) {
-      console.log(`[VAEL] Recovered world from backup at tick ${recovered.tick}`)
+      if (DEBUG_SIM) console.log(`[VAEL] Recovered world from backup at tick ${recovered.tick}`)
       world = recovered.world
       saveWorldState(world) // Sincronizza con DB
     } else {
-      console.log('[VAEL] No backup found, creating new world...')
+      if (DEBUG_SIM) console.log('[VAEL] No backup found, creating new world...')
       world = createWorld()
       saveWorldState(world)
       createSnapshot(world, 'manual') // Snapshot iniziale
     }
   } else {
-    console.log(`[VAEL] Loaded existing world at tick ${world.time.tick}`)
+    if (DEBUG_SIM) console.log(`[VAEL] Loaded existing world at tick ${world.time.tick}`)
   }
 
   // Initialize chunk manager with world seed
@@ -168,11 +187,11 @@ export function startSimulation(): void {
   }
 
   if (state.isRunning) {
-    console.log('[VAEL] Simulation already running')
+    if (DEBUG_SIM) console.log('[VAEL] Simulation already running')
     return
   }
 
-  console.log('[VAEL] Starting simulation loop...')
+  if (DEBUG_SIM) console.log('[VAEL] Starting simulation loop...')
   state.isRunning = true
 
   // Clean up any previous interval
@@ -192,7 +211,7 @@ export function stopSimulation(): void {
   const state = getState()
   if (!state || !state.isRunning) return
 
-  console.log('[VAEL] Stopping simulation loop...')
+  if (DEBUG_SIM) console.log('[VAEL] Stopping simulation loop...')
   state.isRunning = false
 
   const interval = getInterval()
@@ -245,35 +264,48 @@ async function performTick(): Promise<void> {
       logEventsBatch(state.world.worldId, significantEvents)
     }
 
+    // === MEMORY PRUNING SYSTEM ===
+    // Pulisce periodicamente memoria per prevenire leaks durante live eterna
+    const pruningResult = tickPruning(state.world, state.pendingEvents)
+    if (pruningResult.pruned) {
+      state.world = pruningResult.world
+      state.pendingEvents = pruningResult.pendingEvents
+    }
+
     // === BACKUP SYSTEM ===
     // Esegue backup automatici (memory ogni tick, altri periodici)
     await tickBackup(state.world)
 
     // Salva su DB periodicamente
     if (state.tickCount % 10 === 0) {
-      saveWorldState(state.world)
+      await saveWorldState(state.world)
     }
 
     // Crea snapshot periodicamente
     if (state.world.time.tick % PERSISTENCE.SNAPSHOT_INTERVAL_TICKS === 0) {
       createSnapshot(state.world, 'periodic')
-      console.log(`[VAEL] Created periodic snapshot at tick ${state.world.time.tick}`)
+      if (DEBUG_SIM) console.log(`[VAEL] Created periodic snapshot at tick ${state.world.time.tick}`)
     }
 
     // Notifica subscribers
     if (state.subscribers.size > 0) {
       const snapshot = createWorldSnapshot(state.world)
+      const failedSubscribers: ((snapshot: ReturnType<typeof createWorldSnapshot>) => void)[] = []
       for (const callback of state.subscribers) {
         try {
           callback(snapshot)
         } catch (e) {
           console.error('[VAEL] Subscriber error:', e)
+          failedSubscribers.push(callback)
         }
+      }
+      for (const failed of failedSubscribers) {
+        state.subscribers.delete(failed)
       }
     }
 
     // Log periodico
-    if (state.tickCount % 100 === 0) {
+    if (DEBUG_SIM && state.tickCount % 100 === 0) {
       const elapsed = Date.now() - startTime
       console.log(
         `[VAEL] Tick ${state.world.time.tick} | ` +
@@ -489,7 +521,7 @@ export function getChunkStats() {
 // Handle process termination
 if (typeof process !== 'undefined') {
   const shutdown = () => {
-    console.log('[VAEL] Shutting down...')
+    if (DEBUG_SIM) console.log('[VAEL] Shutting down...')
     stopSimulation()
     process.exit(0)
   }

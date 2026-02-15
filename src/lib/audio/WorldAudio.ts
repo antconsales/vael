@@ -24,6 +24,12 @@ import {
   type AnimaVoice,
   type VocalSignals,
 } from './AnimaVocalization'
+import {
+  generateSyllables,
+  synthesizeUtterance,
+  mapNEATToPhonetics,
+  type EmergentSyllable,
+} from './EmergentPhonemes'
 
 // ============================================================================
 // TYPES
@@ -99,9 +105,7 @@ export class WorldAudio {
   private cosmicOsc: OscillatorNode | null = null
   private cosmicOsc2: OscillatorNode | null = null
   private cosmicOsc3: OscillatorNode | null = null  // Third harmonic for warmth
-  private cosmicBinauralL: OscillatorNode | null = null  // Binaural left
-  private cosmicBinauralR: OscillatorNode | null = null  // Binaural right
-  private cosmicLFO: OscillatorNode | null = null
+  // Binaural beats and LFO permanently disabled (Windows audio artifacts)
   private shimmerOsc: OscillatorNode | null = null  // High sparkle layer
   private natureNoise: AudioBufferSourceNode | null = null
   private natureFilter: BiquadFilterNode | null = null
@@ -226,7 +230,7 @@ export class WorldAudio {
       voices: this.ctx.createGain(),  // Evolved Anima voices from NEAT
     }
 
-    // Set initial volumes - more balanced for pleasant sound
+    // Set initial volumes - balanced for pleasant sound
     this.layers.cosmic.gain.value = 0.35  // Main foundation - warm and present
     this.layers.nature.gain.value = 0.15  // Weather - subtle texture
     this.layers.chorus.gain.value = 0.2   // Animae chorus - ambient pad
@@ -318,64 +322,6 @@ export class WorldAudio {
     this.cosmicOsc3.type = 'sine'
     this.cosmicOsc3.frequency.value = UNIVERSE_FREQ * 2 // 108Hz - octave
 
-    // BINAURAL BEATS - creates theta waves for relaxation (4Hz)
-    // Left ear gets base frequency, right ear gets base + 4Hz
-    const merger = this.ctx.createChannelMerger(2)
-
-    this.cosmicBinauralL = this.ctx.createOscillator()
-    this.cosmicBinauralL.type = 'sine'
-    this.cosmicBinauralL.frequency.value = 110 // A2 - pleasant mid-bass
-
-    this.cosmicBinauralR = this.ctx.createOscillator()
-    this.cosmicBinauralR.type = 'sine'
-    this.cosmicBinauralR.frequency.value = 110 + BINAURAL_OFFSET // 114Hz for 4Hz binaural
-
-    const binauralGainL = this.ctx.createGain()
-    const binauralGainR = this.ctx.createGain()
-    binauralGainL.gain.value = 0.08 // Very subtle
-    binauralGainR.gain.value = 0.08
-
-    this.cosmicBinauralL.connect(binauralGainL)
-    this.cosmicBinauralR.connect(binauralGainR)
-    binauralGainL.connect(merger, 0, 0) // Left channel
-    binauralGainR.connect(merger, 0, 1) // Right channel
-    merger.connect(this.layers.cosmic)
-
-    // SHIMMER layer - very high, very soft sparkle
-    this.shimmerOsc = this.ctx.createOscillator()
-    this.shimmerOsc.type = 'sine'
-    this.shimmerOsc.frequency.value = UNIVERSE_FREQ * 8 // 432Hz - A4
-
-    const shimmerGain = this.ctx.createGain()
-    shimmerGain.gain.value = 0.015 // Barely audible shimmer
-
-    // Shimmer LFO for gentle pulsing
-    const shimmerLFO = this.ctx.createOscillator()
-    shimmerLFO.type = 'sine'
-    shimmerLFO.frequency.value = 0.15 // Gentle pulse
-    const shimmerLFOGain = this.ctx.createGain()
-    shimmerLFOGain.gain.value = 0.01
-    shimmerLFO.connect(shimmerLFOGain)
-    shimmerLFOGain.connect(shimmerGain.gain)
-    shimmerLFO.start()
-
-    this.shimmerOsc.connect(shimmerGain)
-    shimmerGain.connect(this.layers.cosmic)
-
-    // LFO for organic breathing movement
-    this.cosmicLFO = this.ctx.createOscillator()
-    this.cosmicLFO.type = 'sine'
-    this.cosmicLFO.frequency.value = 0.03 // Very slow - like breathing
-
-    const lfoGain = this.ctx.createGain()
-    lfoGain.gain.value = 2 // Subtle pitch modulation
-
-    // Connect LFO to oscillators for gentle movement
-    this.cosmicLFO.connect(lfoGain)
-    lfoGain.connect(this.cosmicOsc.frequency)
-    lfoGain.connect(this.cosmicOsc2.frequency)
-    lfoGain.connect(this.cosmicOsc3.frequency)
-
     // Gains for warm mixing - emphasize mid frequencies
     const osc1Gain = this.ctx.createGain()
     const osc2Gain = this.ctx.createGain()
@@ -401,17 +347,14 @@ export class WorldAudio {
   }
 
   private startCosmicDrone() {
-    if (!this.cosmicOsc || !this.cosmicOsc2 || !this.cosmicLFO) return
+    if (!this.cosmicOsc || !this.cosmicOsc2) return
 
     this.cosmicOsc.start()
     this.cosmicOsc2.start()
     this.cosmicOsc3?.start()
-    this.cosmicBinauralL?.start()
-    this.cosmicBinauralR?.start()
-    this.shimmerOsc?.start()
-    this.cosmicLFO.start()
+    // LFO disabled for Windows compatibility
 
-    console.log('[WorldAudio] Cosmic drone started - the universe breathes with warmth')
+    console.log('[WorldAudio] Cosmic drone started - static drone for Windows compatibility')
   }
 
   // ============================================================================
@@ -474,15 +417,14 @@ export class WorldAudio {
       if (!activeIds.has(id)) {
         // Fade out molto lento - 3 secondi
         voice.gain.gain.setTargetAtTime(0, now, 3)
+        // Remove from map immediately to prevent re-use during fade
+        this.chorusVoices.delete(id)
         setTimeout(() => {
-          try {
-            voice.osc.stop()
-            voice.lfo.stop()
-          } catch {}
-          voice.osc.disconnect()
-          voice.lfo.disconnect()
-          voice.gain.disconnect()
-          this.chorusVoices.delete(id)
+          try { voice.osc.stop() } catch { /* already stopped */ }
+          try { voice.lfo.stop() } catch { /* already stopped */ }
+          try { voice.osc.disconnect() } catch { /* already disconnected */ }
+          try { voice.lfo.disconnect() } catch { /* already disconnected */ }
+          try { voice.gain.disconnect() } catch { /* already disconnected */ }
         }, 8000)
       }
     }
@@ -832,11 +774,14 @@ export class WorldAudio {
     const lastAnima = this.voiceCooldowns.get(candidate.animaId) || 0
     if (now - lastAnima < 30000) return
 
-    this.playEvolvedVoice(
+    // Usa voci fonetiche emergenti (proto-linguaggio)
+    // invece dei semplici pad sine wave
+    this.playPhoneticVoice(
       candidate.animaId,
       candidate.position,
       candidate.hue,
       candidate.generation,
+      candidate.energy || 50,
       candidate.signals
     )
   }
@@ -946,6 +891,54 @@ export class WorldAudio {
     }, duration * 1000 + 1000)
   }
 
+  /**
+   * Vocalizzazione fonetica emergente - l'Anima "parla" con sillabe
+   * generate dalla sua rete neurale NEAT.
+   *
+   * Questo è il futuro del linguaggio VAEL: fonemi che emergono
+   * come proto-parole dai pattern neurali.
+   */
+  playPhoneticVoice(
+    animaId: string,
+    position: { x: number; y: number },
+    hue: number,
+    generation: number,
+    energy: number,
+    signals: VocalSignals
+  ) {
+    if (!this.ctx || !this.layers) return
+
+    const now = this.ctx.currentTime
+    this.lastVoiceTime = Date.now()
+    this.voiceCooldowns.set(animaId, Date.now())
+    this.activeVoiceCount++
+
+    // Mappa segnali NEAT a parametri fonetici
+    const phoneticParams = mapNEATToPhonetics(signals, generation, hue, energy)
+
+    // Genera 1-3 sillabe basate sull'espressività
+    const syllableCount = 1 + Math.floor(phoneticParams.expressiveness * 2)
+    const syllables = generateSyllables(phoneticParams, syllableCount)
+
+    console.log(`[WorldAudio] Anima ${animaId} speaks:`,
+      syllables.map(s => `${s.onset || ''}${s.vowel}${s.coda || ''}`).join('-'))
+
+    // Sintetizza e riproduci
+    const { endTime } = synthesizeUtterance(
+      this.ctx,
+      this.layers.voices,
+      syllables,
+      now,
+      0.08  // Gap tra sillabe
+    )
+
+    // Riduci contatore dopo che il suono finisce
+    const duration = endTime - now
+    setTimeout(() => {
+      this.activeVoiceCount = Math.max(0, this.activeVoiceCount - 1)
+    }, duration * 1000 + 500)
+  }
+
   // ============================================================================
   // STATE UPDATES
   // ============================================================================
@@ -977,6 +970,7 @@ export class WorldAudio {
         position: a.position,
         hue: a.hue,
         generation: a.generation,
+        energy: a.energy,
         signals: a.signals!,
       }))
       this.processEvolvedVoices(voices)
@@ -996,7 +990,7 @@ export class WorldAudio {
     progress: number,
     now: number
   ) {
-    if (!this.cosmicOsc || !this.cosmicOsc2 || !this.cosmicLFO) return
+    if (!this.cosmicOsc || !this.cosmicOsc2) return
 
     // Frequency shifts with cycle
     const cycleFreqMultiplier: Record<string, number> = {
@@ -1009,15 +1003,6 @@ export class WorldAudio {
     const baseFreq = UNIVERSE_FREQ * (cycleFreqMultiplier[cycle] || 1)
     this.cosmicOsc.frequency.setTargetAtTime(baseFreq, now, 2)
     this.cosmicOsc2.frequency.setTargetAtTime(baseFreq * 1.5, now, 2)
-
-    // LFO speed changes with cycle
-    const lfoSpeed: Record<string, number> = {
-      dawn: 0.08,
-      day: 0.1,
-      dusk: 0.06,
-      night: 0.03,
-    }
-    this.cosmicLFO.frequency.setTargetAtTime(lfoSpeed[cycle] || 0.05, now, 1)
   }
 
   private updateNatureForWeather(

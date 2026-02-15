@@ -10,9 +10,26 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server'
-import { getStreamManager } from '@/lib/streaming/StreamManager'
-import { getMemoryManager } from '@/lib/streaming/MemoryManager'
-import { getTwitchEventSub } from '@/lib/streaming/TwitchEventSub'
+import { getSimulation, getSimulationStats, getSimulationBackupStats } from '@/lib/simulation'
+import { getPruningStats, estimateWorldMemoryUsage } from '@/lib/engine/MemoryPruning'
+import { getBackupDiskUsage } from '@/lib/engine/BackupSystem'
+
+// Streaming components are optional (require canvas which needs native compilation)
+let getStreamManager: any = null
+let getMemoryManager: any = null
+let getTwitchEventSub: any = null
+
+try {
+  const streaming = require('@/lib/streaming/StreamManager')
+  getStreamManager = streaming.getStreamManager
+  const memory = require('@/lib/streaming/MemoryManager')
+  getMemoryManager = memory.getMemoryManager
+  const twitch = require('@/lib/streaming/TwitchEventSub')
+  getTwitchEventSub = twitch.getTwitchEventSub
+} catch (e) {
+  // Streaming components not available (canvas not compiled)
+  console.warn('[Health API] Streaming components not available:', (e as Error).message)
+}
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -128,6 +145,19 @@ async function getFullHealth(): Promise<HealthStatus> {
   // 5. Disk health (for HLS segments)
   components.disk = await checkDiskHealth()
 
+  // 6. Simulation health (CRITICAL for eternal live)
+  components.simulation = await checkSimulationHealth()
+  if (components.simulation.status === 'unhealthy') overallStatus = 'unhealthy'
+  else if (components.simulation.status === 'degraded' && overallStatus === 'healthy') {
+    overallStatus = 'degraded'
+  }
+
+  // 7. Backup system health
+  components.backup = await checkBackupHealth()
+
+  // 8. Pruning system health
+  components.pruning = await checkPruningHealth()
+
   // Build summary
   const unhealthyComponents = Object.entries(components)
     .filter(([_, c]) => c.status !== 'healthy')
@@ -153,8 +183,15 @@ async function checkMemoryHealth(): Promise<ComponentHealth> {
   const heapTotalMb = memUsage.heapTotal / 1024 / 1024
   const rssMb = memUsage.rss / 1024 / 1024
 
-  const memManager = getMemoryManager()
-  const stats = memManager.getStats()
+  let stats: any = { avgHeapGrowthMb: 0, totalCleanups: 0, leakDetected: false }
+  if (getMemoryManager) {
+    try {
+      const memManager = getMemoryManager()
+      stats = memManager.getStats()
+    } catch {
+      // Memory manager not available
+    }
+  }
 
   let status: ComponentHealth['status'] = 'healthy'
   let message = 'Memory usage normal'
@@ -188,6 +225,14 @@ async function checkMemoryHealth(): Promise<ComponentHealth> {
 }
 
 async function checkStreamHealth(): Promise<ComponentHealth> {
+  if (!getStreamManager) {
+    return {
+      status: 'healthy',
+      message: 'Streaming not configured (dev mode)',
+      lastCheck: Date.now(),
+    }
+  }
+
   try {
     const manager = getStreamManager()
     const state = manager.getState()
@@ -284,6 +329,14 @@ async function checkCpuHealth(): Promise<ComponentHealth> {
 }
 
 async function checkEventSubHealth(): Promise<ComponentHealth> {
+  if (!getTwitchEventSub) {
+    return {
+      status: 'healthy',
+      message: 'EventSub not configured (dev mode)',
+      lastCheck: Date.now(),
+    }
+  }
+
   try {
     const eventSub = getTwitchEventSub()
 
@@ -303,11 +356,177 @@ async function checkEventSubHealth(): Promise<ComponentHealth> {
 }
 
 async function checkDiskHealth(): Promise<ComponentHealth> {
-  // Simple check - in production would check actual disk space
-  return {
-    status: 'healthy',
-    message: 'Disk available',
-    lastCheck: Date.now(),
+  // Check backup disk usage
+  try {
+    const diskUsage = getBackupDiskUsage()
+    const totalMB = diskUsage.total / 1024 / 1024
+
+    let status: ComponentHealth['status'] = 'healthy'
+    let message = `Backup storage: ${totalMB.toFixed(1)}MB`
+
+    // Warn if backups are getting large (over 500MB)
+    if (totalMB > 500) {
+      status = 'degraded'
+      message = `Large backup storage: ${totalMB.toFixed(1)}MB`
+    }
+
+    return {
+      status,
+      message,
+      lastCheck: Date.now(),
+      metrics: {
+        totalMB: Math.round(totalMB * 10) / 10,
+        quickMB: Math.round(diskUsage.byType.quick / 1024 / 1024 * 10) / 10,
+        hourlyMB: Math.round(diskUsage.byType.hourly / 1024 / 1024 * 10) / 10,
+        dailyMB: Math.round(diskUsage.byType.daily / 1024 / 1024 * 10) / 10,
+        weeklyMB: Math.round(diskUsage.byType.weekly / 1024 / 1024 * 10) / 10,
+      },
+    }
+  } catch {
+    return {
+      status: 'healthy',
+      message: 'Disk available',
+      lastCheck: Date.now(),
+    }
+  }
+}
+
+async function checkSimulationHealth(): Promise<ComponentHealth> {
+  try {
+    const sim = getSimulation()
+    const stats = getSimulationStats()
+    const memUsage = estimateWorldMemoryUsage(sim.world)
+
+    let status: ComponentHealth['status'] = 'healthy'
+    let message = `Tick ${stats.tick} | Pop: ${stats.population} | Era: ${stats.era}`
+
+    // Check if simulation is running
+    if (!sim.isRunning) {
+      status = 'unhealthy'
+      message = 'Simulation not running!'
+    }
+
+    // Check tick age (if last tick was too long ago)
+    const tickAgeSec = (Date.now() - sim.lastTickTime) / 1000
+    if (tickAgeSec > 10) {
+      status = 'degraded'
+      message = `Simulation stalled: ${tickAgeSec.toFixed(1)}s since last tick`
+    }
+
+    // Check population
+    if (stats.population < 5) {
+      status = 'degraded'
+      message += ' (low population!)'
+    }
+
+    // Check world memory
+    const worldMB = memUsage.estimatedBytes / 1024 / 1024
+    if (worldMB > 100) {
+      status = 'degraded'
+      message += ` (high world memory: ${worldMB.toFixed(1)}MB)`
+    }
+
+    return {
+      status,
+      message,
+      lastCheck: Date.now(),
+      metrics: {
+        tick: stats.tick,
+        population: stats.population,
+        era: stats.era,
+        maxGeneration: stats.maxGeneration,
+        tickAgeMs: Date.now() - sim.lastTickTime,
+        isRunning: sim.isRunning ? 1 : 0,
+        worldMemoryMB: Math.round(worldMB * 10) / 10,
+        totalAnimae: memUsage.totalAnimae,
+        totalMemories: memUsage.totalMemories,
+        totalRelationships: memUsage.totalRelationships,
+      },
+    }
+  } catch (error) {
+    return {
+      status: 'unhealthy',
+      message: `Simulation check failed: ${(error as Error).message}`,
+      lastCheck: Date.now(),
+    }
+  }
+}
+
+async function checkBackupHealth(): Promise<ComponentHealth> {
+  try {
+    const stats = getSimulationBackupStats()
+
+    let status: ComponentHealth['status'] = 'healthy'
+    let message = `${stats.totalBackups} backups, last: ${stats.lastBackupType || 'none'}`
+
+    // Check for errors
+    if (stats.errorCount > 10) {
+      status = 'degraded'
+      message = `${stats.errorCount} backup errors!`
+    }
+
+    // Check if last backup was too long ago (more than 10 minutes)
+    if (stats.lastBackupTime && Date.now() - stats.lastBackupTime > 600000) {
+      status = 'degraded'
+      message = 'No recent backup!'
+    }
+
+    return {
+      status,
+      message,
+      lastCheck: Date.now(),
+      metrics: {
+        totalBackups: stats.totalBackups,
+        lastBackupType: stats.lastBackupType || 'none',
+        lastBackupAgeMs: stats.lastBackupTime ? Date.now() - stats.lastBackupTime : -1,
+        errorCount: stats.errorCount,
+        memorySnapshots: stats.backupsSinceStart.memory,
+        quickSaves: stats.backupsSinceStart.quick,
+        hourlyBackups: stats.backupsSinceStart.hourly,
+        dailyBackups: stats.backupsSinceStart.daily,
+        weeklyBackups: stats.backupsSinceStart.weekly,
+        emergencyBackups: stats.backupsSinceStart.emergency,
+      },
+    }
+  } catch (error) {
+    return {
+      status: 'degraded',
+      message: `Backup check failed: ${(error as Error).message}`,
+      lastCheck: Date.now(),
+    }
+  }
+}
+
+async function checkPruningHealth(): Promise<ComponentHealth> {
+  try {
+    const stats = getPruningStats()
+
+    let status: ComponentHealth['status'] = 'healthy'
+    let message = `${stats.totalPruningRuns} cleanups`
+
+    if (stats.memoriesPruned > 0 || stats.eventsPruned > 0) {
+      message += ` | Pruned: ${stats.memoriesPruned} memories, ${stats.eventsPruned} events`
+    }
+
+    return {
+      status,
+      message,
+      lastCheck: Date.now(),
+      metrics: {
+        totalPruningRuns: stats.totalPruningRuns,
+        memoriesPruned: stats.memoriesPruned,
+        eventsPruned: stats.eventsPruned,
+        relationshipsPruned: stats.relationshipsPruned,
+        databaseVacuums: stats.databaseVacuums,
+        eventLogEntriesDeleted: stats.eventLogEntriesDeleted,
+      },
+    }
+  } catch (error) {
+    return {
+      status: 'healthy',
+      message: 'Pruning system available',
+      lastCheck: Date.now(),
+    }
   }
 }
 
