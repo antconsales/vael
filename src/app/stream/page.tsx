@@ -234,10 +234,8 @@ function StreamPageContent() {
   useEffect(() => {
     if (!snapshot || !stats) return
 
-    // Update world bounds for camera
-    if (snapshot.bounds) {
-      updateWorldBounds(snapshot.bounds)
-    }
+    // DON'T pass full world bounds to camera - they're too large (1000+ units).
+    // The camera auto-calculates tight bounds from animae positions instead.
 
     // Prepare animae data for camera (filter by energy only - state check was too strict)
     const animaeForCamera = snapshot.animae
@@ -255,10 +253,18 @@ function StreamPageContent() {
     const newCameraState = tickCamera(animaeForCamera, cameraTickRef.current)
     cameraTickRef.current++
 
+    // Scale zoom based on actual world size vs reference size.
+    // CinematicCamera zoom values are designed for ~80-unit world.
+    // If the world is bigger, we need proportionally more zoom.
+    const worldWidth = (snapshot.bounds?.maxX ?? 50) - (snapshot.bounds?.minX ?? -50)
+    const REFERENCE_WORLD_SIZE = 80
+    const worldScaleFactor = Math.max(1, worldWidth / REFERENCE_WORLD_SIZE)
+
+    const finalZoom = Math.min(newCameraState.zoom * worldScaleFactor, 40)
     setCameraState({
       x: newCameraState.x,
       y: newCameraState.y,
-      zoom: newCameraState.zoom,
+      zoom: finalZoom,
       mode: newCameraState.mode,
     })
   }, [snapshot, stats])
@@ -614,9 +620,10 @@ function StreamPageContent() {
 
         return (
           <div className="absolute top-4 right-4 bg-black/80 text-white p-3 rounded font-mono text-xs z-[9999]">
-            <div>Cam: ({cameraState.x.toFixed(0)}, {cameraState.y.toFixed(0)})</div>
+            <div>Cam: ({cameraState.x.toFixed(0)}, {cameraState.y.toFixed(0)}) z={cameraState.zoom.toFixed(1)}</div>
+            <div>Mode: {cameraState.mode} | tick {cameraTickRef.current}</div>
             <div>Avg: ({avgX.toFixed(0)}, {avgY.toFixed(0)})</div>
-            <div>Bounds: {snapshot.bounds.minX.toFixed(0)} to {snapshot.bounds.maxX.toFixed(0)}</div>
+            <div>Pop: {alive.length}</div>
           </div>
         );
       })()}
