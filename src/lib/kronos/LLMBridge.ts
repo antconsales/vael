@@ -1020,10 +1020,142 @@ WORLD STATE:
 }
 
 // ============================================================================
+// FUNCTIONGEMMA IMPLEMENTATION (Offline Function Calling)
+// ============================================================================
+
+/**
+ * Implementation for FunctionGemma via Ollama.
+ * Uses function calling for structured routing of narration requests,
+ * with template-based text generation (FunctionGemma generates function calls, not prose).
+ *
+ * This bridge uses FunctionGemma to intelligently ROUTE narration requests
+ * (choosing type, tone, focus) while using local templates for text generation.
+ * Best of both worlds: smart routing + zero latency text.
+ */
+export class FunctionGemmaLLMBridge implements ILLMBridge {
+  readonly provider = 'functiongemma'
+  private ollamaUrl: string
+  private model: string
+  private stub: StubLLMBridge
+
+  constructor(config: { ollamaUrl?: string; model?: string } = {}) {
+    this.ollamaUrl = config.ollamaUrl || 'http://localhost:11434'
+    this.model = config.model || 'functiongemma'
+    this.stub = new StubLLMBridge()
+  }
+
+  isReady(): boolean {
+    return true // Stub fallback always available
+  }
+
+  async generateNarrative(request: LLMNarrativeRequest): Promise<LLMNarrativeResponse> {
+    // FunctionGemma routes the request, stub generates the text
+    // This is intentional: FunctionGemma is a function-calling model, not a text generator
+    try {
+      const routing = await this.routeNarration(request)
+      if (routing) {
+        // Use routing hints to improve stub output
+        const enhancedRequest: LLMNarrativeRequest = {
+          ...request,
+          type: routing.type || request.type,
+          style: {
+            tone: routing.tone || request.style?.tone || 'poetic',
+            length: routing.length || request.style?.length || 'brief',
+            perspective: request.style?.perspective || 'observer',
+          },
+        }
+        return this.stub.generateNarrative(enhancedRequest)
+      }
+    } catch {
+      // Silent fallback
+    }
+
+    return this.stub.generateNarrative(request)
+  }
+
+  async generateEraName(context: LLMWorldContext): Promise<string> {
+    return this.stub.generateEraName(context)
+  }
+
+  async generateLegendTitle(profile: LLMAnimaProfile): Promise<string> {
+    return this.stub.generateLegendTitle(profile)
+  }
+
+  /**
+   * Use FunctionGemma to intelligently route narration requests.
+   * Returns hints about what type/tone to use.
+   */
+  private async routeNarration(request: LLMNarrativeRequest): Promise<{
+    type?: NarrativeRequestType
+    tone?: 'poetic' | 'scientific' | 'mystical' | 'journalistic' | 'intimate'
+    length?: 'brief' | 'medium' | 'detailed'
+  } | null> {
+    try {
+      const response = await fetch(`${this.ollamaUrl}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: this.model,
+          messages: [
+            {
+              role: 'system',
+              content: 'You route narration requests. Call the appropriate function.',
+            },
+            {
+              role: 'user',
+              content: `Mood: ${request.context.currentMood.dominant}, Population: ${request.context.population}, Event: ${request.type}. Route this narration.`,
+            },
+          ],
+          tools: [{
+            type: 'function',
+            function: {
+              name: 'route_narration',
+              description: 'Route a narration request to the best type and tone',
+              parameters: {
+                type: 'object',
+                properties: {
+                  type: {
+                    type: 'string',
+                    enum: ['world_observation', 'event_narration', 'character_spotlight', 'poetic_interlude'],
+                  },
+                  tone: {
+                    type: 'string',
+                    enum: ['poetic', 'scientific', 'mystical', 'journalistic', 'intimate'],
+                  },
+                  length: {
+                    type: 'string',
+                    enum: ['brief', 'medium', 'detailed'],
+                  },
+                },
+                required: ['type', 'tone'],
+              },
+            },
+          }],
+          stream: false,
+          options: { temperature: 0.3, num_predict: 64 },
+        }),
+        signal: AbortSignal.timeout(3000),
+      })
+
+      if (!response.ok) return null
+
+      const data = await response.json()
+      const toolCall = data.message?.tool_calls?.[0]
+      if (toolCall) {
+        return toolCall.function?.arguments || null
+      }
+      return null
+    } catch {
+      return null
+    }
+  }
+}
+
+// ============================================================================
 // FACTORY
 // ============================================================================
 
-export type LLMProvider = 'stub' | 'ollama' | 'anthropic' | 'gemini'
+export type LLMProvider = 'stub' | 'ollama' | 'anthropic' | 'gemini' | 'functiongemma'
 
 export interface LLMBridgeConfig {
   provider: LLMProvider
@@ -1064,6 +1196,12 @@ export function createLLMBridge(config?: LLMBridgeConfig): ILLMBridge {
       }
       return new GeminiLLMBridge({
         apiKey: config.apiKey,
+        model: config.model,
+      })
+
+    case 'functiongemma':
+      return new FunctionGemmaLLMBridge({
+        ollamaUrl: config.baseUrl,
         model: config.model,
       })
 

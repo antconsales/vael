@@ -16,11 +16,16 @@ import {
 import { Camera3D } from '@/lib/visual/Pseudo3D'
 import type { World, WorldEvent } from '@/lib/types'
 
+/** Camera director backend: 'smart' (rule-based), 'gemini' (API), 'functiongemma' (offline AI) */
+export type CameraDirectorBackend = 'smart' | 'gemini' | 'functiongemma'
+
 export interface UseSmartCameraOptions {
   worldWidth?: number
   worldHeight?: number
   enabled?: boolean
   cinematicMode?: boolean
+  /** Camera director backend. Default: 'smart' (rule-based) */
+  directorBackend?: CameraDirectorBackend
 }
 
 export interface SmartCameraState {
