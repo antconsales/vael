@@ -25,7 +25,7 @@ Simulazione di vita artificiale emergente con creature autonome (Animae) che evo
 ## Roadmap
 
 ### Phase 1 - FunctionGemma Frontend Integration
-- [ ] Wire FunctionGemmaCameraDirector into `src/components/WorldCanvas.tsx` — replace CameraDirectorAI instantiation with FunctionGemmaCameraDirector, add env-based fallback to Gemini if Ollama unavailable
+- [x] Wire FunctionGemmaCameraDirector into `src/components/WorldCanvas.tsx` — replace CameraDirectorAI instantiation with FunctionGemmaCameraDirector, add env-based fallback to Gemini if Ollama unavailable
 - [ ] Add camera backend toggle to `src/app/interactive/page.tsx` — UI control (dropdown or button group) to switch between Smart/Gemini/FunctionGemma camera modes at runtime
 - [ ] Add FunctionGemma status indicator to header — show connection status (green=online, gray=fallback) and latency in the top stats bar
 - [ ] Update `src/hooks/useGeminiNarrator.ts` to support FunctionGemma narration routing — detect VAEL_LLM_PROVIDER env and use FunctionGemmaLLMBridge when set

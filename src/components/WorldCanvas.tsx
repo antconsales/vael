@@ -62,12 +62,12 @@ import {
   calculateAnimaInterest,
 } from '@/lib/kronos/SmartCameraAI'
 
-// LLM Camera Director
+// Camera Director (FunctionGemma offline + Gemini fallback)
+import { CameraShot } from '@/lib/kronos/CameraDirectorAI'
 import {
-  CameraDirectorAI,
-  createCameraDirectorAI,
-  CameraShot,
-} from '@/lib/kronos/CameraDirectorAI'
+  FunctionGemmaCameraDirector,
+  createFunctionGemmaCameraDirector,
+} from '@/lib/kronos/FunctionGemmaCameraDirector'
 
 // LLM Context Builder
 import { buildLLMContext, LLMWorldContext, WorldMood } from '@/lib/kronos/LLMBridge'
@@ -370,8 +370,8 @@ export default function WorldCanvas({
   // Smart Camera AI ref
   const smartCameraRef = useRef<SmartCameraAI | null>(null)
 
-  // LLM Camera Director ref
-  const cameraDirectorRef = useRef<CameraDirectorAI | null>(null)
+  // Camera Director ref (FunctionGemma offline or Gemini fallback)
+  const cameraDirectorRef = useRef<FunctionGemmaCameraDirector | null>(null)
   const currentShotRef = useRef<CameraShot | null>(null)
 
   // Initialize Smart Camera
@@ -381,22 +381,19 @@ export default function WorldCanvas({
     }
   }, [smartCameraEnabled])
 
-  // Initialize LLM Camera Director
+  // Initialize Camera Director (FunctionGemma offline via Ollama, with rule-based fallback)
   useEffect(() => {
     if (smartCameraEnabled && !cameraDirectorRef.current) {
-      // Get API key from environment
-      const apiKey = process.env.NEXT_PUBLIC_GEMINI_API_KEY
-      if (apiKey) {
-        cameraDirectorRef.current = createCameraDirectorAI({
-          apiKey,
-          model: 'gemini-2.0-flash-exp',
-          callIntervalTicks: 400, // ~6 seconds
-          fallbackMode: true,
-        })
-        console.log('[WorldCanvas] LLM Camera Director initialized')
-      } else {
-        console.warn('[WorldCanvas] No Gemini API key, using fallback camera')
-      }
+      cameraDirectorRef.current = createFunctionGemmaCameraDirector({
+        fallbackMode: true,
+        debug: process.env.NODE_ENV === 'development',
+        engineConfig: {
+          backend: 'ollama',
+          ollamaUrl: process.env.NEXT_PUBLIC_FUNCTIONGEMMA_URL || 'http://localhost:11434',
+          ollamaModel: process.env.NEXT_PUBLIC_FUNCTIONGEMMA_MODEL || 'functiongemma',
+        },
+      })
+      console.log('[WorldCanvas] FunctionGemma Camera Director initialized (offline)')
     }
   }, [smartCameraEnabled])
 
@@ -543,7 +540,7 @@ export default function WorldCanvas({
 
   // Smart Camera AI - LLM CAMERA DIRECTOR
   // Uses Gemini to make intelligent, story-driven camera decisions
-  // Il CameraDirectorAI ha già il suo throttling interno (8 sec tra richieste)
+  // Il FunctionGemmaCameraDirector ha già il suo throttling interno
   // NOTE: Skip pan updates when cameraPositionOverride is provided (external camera control)
   const skipInternalPan = !!cameraPositionOverride
   useEffect(() => {
@@ -694,7 +691,7 @@ export default function WorldCanvas({
       return 'Void'
     }
 
-    // Update Camera Director (async, il throttling è gestito internamente dal CameraDirectorAI)
+    // Update Camera Director (async, throttling gestito internamente dal FunctionGemmaCameraDirector)
     const updateCameraDirector = async () => {
       if (!cameraDirectorRef.current) return
 
@@ -707,7 +704,7 @@ export default function WorldCanvas({
     }
 
     // Trigger camera update solo ogni ~60 ticks (~1 secondo) per risparmiare CPU
-    // Il CameraDirectorAI ha il suo throttling interno per le chiamate LLM
+    // Il FunctionGemmaCameraDirector ha throttling interno per le chiamate al modello
     if (currentTick % 60 === 0) {
       updateCameraDirector()
     }
