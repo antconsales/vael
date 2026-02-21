@@ -62,12 +62,13 @@ import {
   calculateAnimaInterest,
 } from '@/lib/kronos/SmartCameraAI'
 
-// Camera Director (FunctionGemma offline + Gemini fallback)
-import { CameraShot } from '@/lib/kronos/CameraDirectorAI'
+// Camera Directors
+import { CameraShot, CameraDirectorAI, createCameraDirectorAI } from '@/lib/kronos/CameraDirectorAI'
 import {
   FunctionGemmaCameraDirector,
   createFunctionGemmaCameraDirector,
 } from '@/lib/kronos/FunctionGemmaCameraDirector'
+import type { CameraDirectorBackend } from '@/hooks/useSmartCamera'
 
 // LLM Context Builder
 import { buildLLMContext, LLMWorldContext, WorldMood } from '@/lib/kronos/LLMBridge'
@@ -304,6 +305,8 @@ interface WorldCanvasProps {
   layerVisibility?: LayerVisibility
   /** Abilita camera AI automatica che segue eventi interessanti */
   smartCameraEnabled?: boolean
+  /** Backend per il camera director: 'smart' (rule-based only), 'functiongemma' (offline AI), 'gemini' (cloud API) */
+  cameraBackend?: CameraDirectorBackend
   /** Abilita effetti pseudo-3D (ombre, depth, fog) */
   pseudo3DEnabled?: boolean
   /** Tick corrente per SmartCamera */
@@ -349,6 +352,7 @@ export default function WorldCanvas({
   onAnimaClick,
   layerVisibility = DEFAULT_LAYER_VISIBILITY,
   smartCameraEnabled = false,
+  cameraBackend = 'functiongemma',
   pseudo3DEnabled = true,
   currentTick = 0,
   zoomOverride,
@@ -370,9 +374,10 @@ export default function WorldCanvas({
   // Smart Camera AI ref
   const smartCameraRef = useRef<SmartCameraAI | null>(null)
 
-  // Camera Director ref (FunctionGemma offline or Gemini fallback)
-  const cameraDirectorRef = useRef<FunctionGemmaCameraDirector | null>(null)
+  // Camera Director ref (FunctionGemma offline, Gemini cloud, or smart-only)
+  const cameraDirectorRef = useRef<FunctionGemmaCameraDirector | CameraDirectorAI | null>(null)
   const currentShotRef = useRef<CameraShot | null>(null)
+  const activeCameraBackendRef = useRef<CameraDirectorBackend | null>(null)
 
   // Initialize Smart Camera
   useEffect(() => {
@@ -381,9 +386,13 @@ export default function WorldCanvas({
     }
   }, [smartCameraEnabled])
 
-  // Initialize Camera Director (FunctionGemma offline via Ollama, with rule-based fallback)
+  // Initialize Camera Director based on selected backend
   useEffect(() => {
-    if (smartCameraEnabled && !cameraDirectorRef.current) {
+    if (!smartCameraEnabled) return
+    // Re-create director when backend changes
+    if (activeCameraBackendRef.current === cameraBackend && cameraDirectorRef.current) return
+
+    if (cameraBackend === 'functiongemma') {
       cameraDirectorRef.current = createFunctionGemmaCameraDirector({
         fallbackMode: true,
         debug: process.env.NODE_ENV === 'development',
@@ -394,8 +403,26 @@ export default function WorldCanvas({
         },
       })
       console.log('[WorldCanvas] FunctionGemma Camera Director initialized (offline)')
+    } else if (cameraBackend === 'gemini') {
+      const apiKey = process.env.NEXT_PUBLIC_GEMINI_API_KEY
+      if (apiKey) {
+        cameraDirectorRef.current = createCameraDirectorAI({
+          apiKey,
+          fallbackMode: true,
+        })
+        console.log('[WorldCanvas] Gemini Camera Director initialized (cloud)')
+      } else {
+        // No API key — fall back to FunctionGemma
+        cameraDirectorRef.current = createFunctionGemmaCameraDirector({ fallbackMode: true })
+        console.warn('[WorldCanvas] Gemini API key missing, falling back to FunctionGemma')
+      }
+    } else {
+      // 'smart' mode — rule-based only, no LLM director
+      cameraDirectorRef.current = null
+      console.log('[WorldCanvas] Smart Camera only (no LLM director)')
     }
-  }, [smartCameraEnabled])
+    activeCameraBackendRef.current = cameraBackend
+  }, [smartCameraEnabled, cameraBackend])
 
   // Camera state for infinite world navigation
   const [zoom, setZoom] = useState(1)

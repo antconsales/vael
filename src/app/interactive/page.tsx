@@ -24,6 +24,7 @@ import { useGeminiNarrator } from '@/hooks/useGeminiNarrator'
 import { useNarratorVoice } from '@/hooks/useNarratorVoice'
 import { WORLD } from '@/lib/engine/constants'
 import { getUnreadMessages, type DirectMessage } from '@/lib/engine'
+import type { CameraDirectorBackend } from '@/hooks/useSmartCamera'
 
 // Icons
 const VolumeOnIcon = () => (
@@ -82,6 +83,7 @@ export default function InteractivePage() {
 
   const [showSidebar, setShowSidebar] = useState(true)
   const [neatPanelExpanded, setNeatPanelExpanded] = useState(false) // Start collapsed
+  const [cameraBackend, setCameraBackend] = useState<CameraDirectorBackend>('functiongemma')
 
   // Fourth Wall System state
   const [showDirectMessages, setShowDirectMessages] = useState(false)
@@ -275,6 +277,28 @@ export default function InteractivePage() {
               <span className="text-sm text-red-400">{error}</span>
             )}
 
+            {/* Camera Backend Toggle */}
+            <div className="hidden md:flex items-center gap-0.5 bg-white/5 rounded-lg p-0.5" title="Camera Director Backend">
+              {([
+                { id: 'smart' as const, label: 'Smart', icon: '⚡' },
+                { id: 'functiongemma' as const, label: 'FG', icon: '🧠' },
+                { id: 'gemini' as const, label: 'Gemini', icon: '✦' },
+              ]).map(({ id, label, icon }) => (
+                <button
+                  key={id}
+                  onClick={() => setCameraBackend(id)}
+                  className={`px-2 py-1 text-xs rounded-md transition-all ${
+                    cameraBackend === id
+                      ? 'bg-white/15 text-white shadow-sm'
+                      : 'text-white/40 hover:text-white/70 hover:bg-white/5'
+                  }`}
+                  title={`Camera: ${id === 'smart' ? 'Rule-based only' : id === 'functiongemma' ? 'FunctionGemma (offline AI)' : 'Gemini (cloud API)'}`}
+                >
+                  <span className="mr-1">{icon}</span>{label}
+                </button>
+              ))}
+            </div>
+
             {/* Fourth Wall - Phase Indicator */}
             <button
               onClick={() => setShowDirectMessages(true)}
@@ -323,6 +347,8 @@ export default function InteractivePage() {
                 pseudo3DEnabled={true}
                 currentTick={stats?.tick || 0}
                 onCosmicEvent={handleCosmicEvent}
+                smartCameraEnabled={true}
+                cameraBackend={cameraBackend}
               />
               {/* Welcome tooltip - inline, non-intrusive */}
               {showWelcome && (
