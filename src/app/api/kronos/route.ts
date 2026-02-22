@@ -149,6 +149,66 @@ export async function GET(request: NextRequest) {
         })
       }
 
+      case 'museum': {
+        // Full museum state for Museum of Eras panel
+        return NextResponse.json({
+          success: true,
+          data: {
+            eras: museumState.eras,
+            legends: museumState.legends,
+            evolutionMilestones: museumState.evolutionMilestones,
+            populationHistory: museumState.populationHistory,
+            statistics: museumState.statistics,
+            currentEra: museumState.currentEra,
+            timestamp: Date.now(),
+          },
+        })
+      }
+
+      case 'lineage': {
+        // Lineage tree for selected Anima
+        if (!animaId) {
+          return NextResponse.json(
+            { success: false, error: 'animaId required for lineage' },
+            { status: 400 }
+          )
+        }
+
+        const {
+          getFamilyTree,
+          getLineageForAnima,
+          getAncestors,
+        } = await import('@/lib/engine/LineageTracker')
+
+        const tree = getFamilyTree(animaId, 5)
+        const lineage = getLineageForAnima(animaId)
+        const ancestors = getAncestors(animaId, 3)
+
+        return NextResponse.json({
+          success: true,
+          data: {
+            tree,
+            lineage: lineage ? {
+              id: lineage.id,
+              rootName: lineage.rootName,
+              status: lineage.status,
+              livingMembers: lineage.livingMembers,
+              totalMembers: lineage.totalMembers,
+              maxGeneration: lineage.maxGeneration,
+              survivalScore: lineage.survivalScore,
+            } : null,
+            ancestors: ancestors.map(a => ({
+              id: a.id,
+              name: a.name,
+              generation: a.generation,
+              hue: a.hue,
+              isAlive: a.deathTick === null,
+            })),
+            timestamp: Date.now(),
+          },
+        })
+      }
+
       case 'deep-zoom': {
         // Deep zoom on specific anima
         if (!animaId) {

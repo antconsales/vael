@@ -33,10 +33,14 @@ export interface LayerVisibility {
   narrative: boolean     // Event highlights, story markers
 }
 
+export type LayerOpacity = Partial<Record<keyof LayerVisibility, number>>
+
 interface MapLegendProps {
   activeWeather: WeatherSnapshot[]
   layerVisibility: LayerVisibility
   onLayerToggle: (layer: keyof LayerVisibility) => void
+  layerOpacity?: LayerOpacity
+  onLayerOpacityChange?: (layer: keyof LayerVisibility, opacity: number) => void
   compact?: boolean
 }
 
@@ -94,9 +98,21 @@ export default function MapLegend({
   activeWeather,
   layerVisibility,
   onLayerToggle,
+  layerOpacity,
+  onLayerOpacityChange,
   compact = false,
 }: MapLegendProps) {
   const [isExpanded, setIsExpanded] = useState(false) // Start collapsed for cleaner UI
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({
+    entities: true,
+    resources: true,
+    effects: false,
+    advanced: false,
+  })
+
+  const toggleGroup = (group: string) => {
+    setExpandedGroups(prev => ({ ...prev, [group]: !prev[group] }))
+  }
 
   // Filtra meteo attivo (escludi clear)
   const significantWeather = activeWeather.filter(w => w.type !== 'clear')
@@ -105,11 +121,12 @@ export default function MapLegend({
   if (!isExpanded) {
     return (
       <div className="absolute bottom-4 left-4 z-10">
-        <div className="flex items-center gap-1 rounded-lg bg-black/70 backdrop-blur-sm p-1.5">
+        <div className="flex items-center gap-1 rounded-lg bg-black/40 backdrop-blur-xl border border-white/[0.08] shadow-[0_8px_32px_rgba(0,0,0,0.4)] p-1.5">
           {/* Expand button */}
           <button
             onClick={() => setIsExpanded(true)}
             className="p-1.5 rounded hover:bg-white/10 transition-colors"
+            aria-label="Espandi legenda layer"
             title="Espandi legenda"
           >
             <LegendIcon />
@@ -171,81 +188,119 @@ export default function MapLegend({
     )
   }
 
-  // Expanded panel
+  // Expanded panel with collapsible groups
   return (
     <div className="absolute bottom-4 left-4 z-10">
-      <div className="rounded-lg border border-white/10 bg-black/90 p-3 backdrop-blur-sm max-w-[280px]">
+      <div className="rounded-lg border border-white/[0.08] bg-black/50 p-3 backdrop-blur-xl shadow-[0_8px_32px_rgba(0,0,0,0.4)] max-w-[280px]">
         {/* Header with collapse button */}
         <div className="flex items-center justify-between mb-2">
           <span className="text-xs font-medium text-white/70">Layer</span>
           <button
             onClick={() => setIsExpanded(false)}
+            aria-label="Chiudi legenda"
             className="text-white/50 hover:text-white text-lg leading-none"
           >
             ×
           </button>
         </div>
 
-        {/* Compact layer grid */}
-        <div className="grid grid-cols-2 gap-1.5">
-          <CompactToggle
-            label="Animae"
-            active={layerVisibility.animae}
-            onClick={() => onLayerToggle('animae')}
-            color="white"
-          />
-          <CompactToggle
-            label="Organico"
-            active={layerVisibility.resourcesOrganic}
-            onClick={() => onLayerToggle('resourcesOrganic')}
-            color="green"
-          />
-          <CompactToggle
-            label="Minerali"
-            active={layerVisibility.resourcesInorganic}
-            onClick={() => onLayerToggle('resourcesInorganic')}
-            color="blue"
-          />
-          <CompactToggle
-            label="Alieno"
-            active={layerVisibility.resourcesAlien}
-            onClick={() => onLayerToggle('resourcesAlien')}
-            color="purple"
-          />
-          <CompactToggle
-            label={`Meteo${significantWeather.length > 0 ? ` (${significantWeather.length})` : ''}`}
-            active={layerVisibility.weather}
-            onClick={() => onLayerToggle('weather')}
-            color="cyan"
-          />
-          <CompactToggle
-            label="Narrativa"
-            active={layerVisibility.narrative}
-            onClick={() => onLayerToggle('narrative')}
-            color="emerald"
-          />
-        </div>
+        <div className="space-y-1">
+          {/* Entities Group */}
+          <CollapsibleGroup
+            label="Entità"
+            expanded={expandedGroups.entities}
+            onToggle={() => toggleGroup('entities')}
+          >
+            <LayerRow
+              label="Animae"
+              active={layerVisibility.animae}
+              onToggle={() => onLayerToggle('animae')}
+              color="white"
+              opacity={layerOpacity?.animae}
+              onOpacityChange={onLayerOpacityChange ? (v) => onLayerOpacityChange('animae', v) : undefined}
+            />
+          </CollapsibleGroup>
 
-        {/* Advanced toggles (collapsed by default) */}
-        <details className="mt-2">
-          <summary className="text-xs text-white/40 cursor-pointer hover:text-white/60">
-            Avanzato
-          </summary>
-          <div className="grid grid-cols-2 gap-1.5 mt-1.5">
-            <CompactToggle
+          {/* Resources Group */}
+          <CollapsibleGroup
+            label="Risorse"
+            expanded={expandedGroups.resources}
+            onToggle={() => toggleGroup('resources')}
+          >
+            <LayerRow
+              label="Organico"
+              active={layerVisibility.resourcesOrganic}
+              onToggle={() => onLayerToggle('resourcesOrganic')}
+              color="green"
+              opacity={layerOpacity?.resourcesOrganic}
+              onOpacityChange={onLayerOpacityChange ? (v) => onLayerOpacityChange('resourcesOrganic', v) : undefined}
+            />
+            <LayerRow
+              label="Minerali"
+              active={layerVisibility.resourcesInorganic}
+              onToggle={() => onLayerToggle('resourcesInorganic')}
+              color="blue"
+              opacity={layerOpacity?.resourcesInorganic}
+              onOpacityChange={onLayerOpacityChange ? (v) => onLayerOpacityChange('resourcesInorganic', v) : undefined}
+            />
+            <LayerRow
+              label="Alieno"
+              active={layerVisibility.resourcesAlien}
+              onToggle={() => onLayerToggle('resourcesAlien')}
+              color="purple"
+              opacity={layerOpacity?.resourcesAlien}
+              onOpacityChange={onLayerOpacityChange ? (v) => onLayerOpacityChange('resourcesAlien', v) : undefined}
+            />
+          </CollapsibleGroup>
+
+          {/* Effects Group */}
+          <CollapsibleGroup
+            label={`Effetti${significantWeather.length > 0 ? ` (${significantWeather.length})` : ''}`}
+            expanded={expandedGroups.effects}
+            onToggle={() => toggleGroup('effects')}
+          >
+            <LayerRow
+              label="Meteo"
+              active={layerVisibility.weather}
+              onToggle={() => onLayerToggle('weather')}
+              color="cyan"
+              opacity={layerOpacity?.weather}
+              onOpacityChange={onLayerOpacityChange ? (v) => onLayerOpacityChange('weather', v) : undefined}
+            />
+            <LayerRow
+              label="Narrativa"
+              active={layerVisibility.narrative}
+              onToggle={() => onLayerToggle('narrative')}
+              color="emerald"
+              opacity={layerOpacity?.narrative}
+              onOpacityChange={onLayerOpacityChange ? (v) => onLayerOpacityChange('narrative', v) : undefined}
+            />
+          </CollapsibleGroup>
+
+          {/* Advanced Group */}
+          <CollapsibleGroup
+            label="Avanzato"
+            expanded={expandedGroups.advanced}
+            onToggle={() => toggleGroup('advanced')}
+          >
+            <LayerRow
               label="Cognizione"
               active={layerVisibility.cognition}
-              onClick={() => onLayerToggle('cognition')}
+              onToggle={() => onLayerToggle('cognition')}
               color="amber"
+              opacity={layerOpacity?.cognition}
+              onOpacityChange={onLayerOpacityChange ? (v) => onLayerOpacityChange('cognition', v) : undefined}
             />
-            <CompactToggle
+            <LayerRow
               label="Cultura"
               active={layerVisibility.culture}
-              onClick={() => onLayerToggle('culture')}
+              onToggle={() => onLayerToggle('culture')}
               color="rose"
+              opacity={layerOpacity?.culture}
+              onOpacityChange={onLayerOpacityChange ? (v) => onLayerOpacityChange('culture', v) : undefined}
             />
-          </div>
-        </details>
+          </CollapsibleGroup>
+        </div>
       </div>
     </div>
   )
@@ -281,6 +336,9 @@ function IconToggle({
   return (
     <button
       onClick={onClick}
+      role="switch"
+      aria-checked={active}
+      aria-label={title}
       title={title}
       className={`relative p-1.5 rounded transition-all ${
         active
@@ -338,7 +396,124 @@ function CompactToggle({
 }
 
 // ============================================================================
-// SUB-COMPONENTS
+// COLLAPSIBLE GROUP & LAYER ROW
+// ============================================================================
+
+function CollapsibleGroup({
+  label,
+  expanded,
+  onToggle,
+  children,
+}: {
+  label: string
+  expanded: boolean
+  onToggle: () => void
+  children: React.ReactNode
+}) {
+  return (
+    <div>
+      <button
+        onClick={onToggle}
+        aria-expanded={expanded}
+        className="w-full flex items-center justify-between px-1 py-1 text-[11px] font-medium text-white/50 hover:text-white/70 transition-colors"
+      >
+        <span className="uppercase tracking-wider">{label}</span>
+        <span className={`text-[10px] transition-transform duration-200 ${expanded ? 'rotate-180' : ''}`}>▾</span>
+      </button>
+      <div
+        className={`overflow-hidden transition-all duration-200 ${
+          expanded ? 'max-h-[200px] opacity-100' : 'max-h-0 opacity-0'
+        }`}
+      >
+        <div className="space-y-0.5 pb-1">
+          {children}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function AnimatedToggle({ active, onClick, color }: { active: boolean; onClick: () => void; color: string }) {
+  const colorMap: Record<string, string> = {
+    white: 'bg-white',
+    green: 'bg-green-400',
+    blue: 'bg-blue-400',
+    purple: 'bg-purple-400',
+    cyan: 'bg-cyan-400',
+    emerald: 'bg-emerald-400',
+    amber: 'bg-amber-400',
+    rose: 'bg-rose-400',
+  }
+
+  return (
+    <button
+      onClick={onClick}
+      role="switch"
+      aria-checked={active}
+      className={`relative w-7 h-4 rounded-full transition-colors duration-200 flex-shrink-0 ${
+        active ? `${colorMap[color] || 'bg-white'} bg-opacity-40` : 'bg-white/10'
+      }`}
+    >
+      <span
+        className={`absolute top-0.5 h-3 w-3 rounded-full transition-all duration-200 ${
+          active
+            ? `left-3.5 ${colorMap[color] || 'bg-white'}`
+            : 'left-0.5 bg-white/40'
+        }`}
+      />
+    </button>
+  )
+}
+
+function LayerRow({
+  label,
+  active,
+  onToggle,
+  color,
+  opacity,
+  onOpacityChange,
+}: {
+  label: string
+  active: boolean
+  onToggle: () => void
+  color: string
+  opacity?: number
+  onOpacityChange?: (value: number) => void
+}) {
+  const colorTextMap: Record<string, string> = {
+    white: 'text-white',
+    green: 'text-green-400',
+    blue: 'text-blue-400',
+    purple: 'text-purple-400',
+    cyan: 'text-cyan-400',
+    emerald: 'text-emerald-400',
+    amber: 'text-amber-400',
+    rose: 'text-rose-400',
+  }
+
+  return (
+    <div className="flex items-center gap-2 px-1 py-0.5">
+      <AnimatedToggle active={active} onClick={onToggle} color={color} />
+      <span className={`text-xs flex-1 ${active ? colorTextMap[color] || 'text-white' : 'text-white/30'}`}>
+        {label}
+      </span>
+      {onOpacityChange && active && (
+        <input
+          type="range"
+          min={0}
+          max={100}
+          value={Math.round((opacity ?? 1) * 100)}
+          onChange={(e) => onOpacityChange(Number(e.target.value) / 100)}
+          aria-label={`Opacità layer ${label}`}
+          className="w-14 h-1 accent-white/60 cursor-pointer"
+        />
+      )}
+    </div>
+  )
+}
+
+// ============================================================================
+// SUB-COMPONENTS (legacy)
 // ============================================================================
 
 interface LegendItemProps {

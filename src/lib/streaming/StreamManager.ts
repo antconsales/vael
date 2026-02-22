@@ -16,8 +16,8 @@
  */
 
 import { EventEmitter } from 'events'
-import { ServerRenderer, RenderConfig, WorldSnapshot } from './ServerRenderer'
-import { VideoEncoder, EncoderConfig, EncoderState } from './VideoEncoder'
+import { ServerRenderer, WorldSnapshot } from './ServerRenderer'
+import { VideoEncoder, EncoderState } from './VideoEncoder'
 
 // ============================================================================
 // TYPES
@@ -177,6 +177,14 @@ export class StreamManager extends EventEmitter {
   // Stats
   private lastCleanupTime: number = 0
 
+  // Auto-recovery: FPS health monitoring
+  private healthCheckTimer: NodeJS.Timeout | null = null
+  private fpsHistory: number[] = []
+  private autoRestartCount: number = 0
+  private readonly MAX_AUTO_RESTARTS = 3
+  private readonly FPS_CHECK_INTERVAL = 5000    // Check every 5s
+  private readonly FPS_LOW_THRESHOLD_SECONDS = 30  // 30s of low FPS before restart
+
   constructor(config: Partial<StreamConfig> = {}) {
     super()
     this.config = { ...DEFAULT_STREAM_CONFIG, ...config }
@@ -250,6 +258,9 @@ export class StreamManager extends EventEmitter {
       // Start cleanup cycle
       this.startCleanupCycle()
 
+      // Start FPS health monitoring
+      this.startHealthCheck()
+
       this.startTime = Date.now()
       this.setState('running')
       this.emit('started')
@@ -290,6 +301,12 @@ export class StreamManager extends EventEmitter {
     if (this.cleanupTimer) {
       clearInterval(this.cleanupTimer)
       this.cleanupTimer = null
+    }
+
+    // Stop health check
+    if (this.healthCheckTimer) {
+      clearInterval(this.healthCheckTimer)
+      this.healthCheckTimer = null
     }
 
     // Stop render loop
@@ -647,6 +664,118 @@ export class StreamManager extends EventEmitter {
     }
 
     this.emit('cleanup', { freedMb, currentMb })
+  }
+
+  // ============================================================================
+  // HEALTH-CHECK AUTO-RECOVERY
+  // ============================================================================
+
+  private startHealthCheck(): void {
+    if (this.healthCheckTimer) return
+
+    this.fpsHistory = []
+    this.autoRestartCount = 0
+
+    this.healthCheckTimer = setInterval(() => {
+      this.checkFpsHealth()
+    }, this.FPS_CHECK_INTERVAL)
+
+    console.log('[StreamManager] FPS health monitoring started')
+  }
+
+  /**
+   * Checks if FPS is below 50% of target consistently.
+   * If low for FPS_LOW_THRESHOLD_SECONDS, auto-restarts the encoder.
+   * If MAX_AUTO_RESTARTS reached, degrades to lower quality instead.
+   */
+  private checkFpsHealth(): void {
+    if (this.state !== 'running') return
+
+    const stats = this.getStats()
+    const fpsRatio = stats.fps / Math.max(1, stats.targetFps)
+
+    // Record sample
+    this.fpsHistory.push(fpsRatio)
+
+    // Keep only enough samples to cover the threshold window
+    const maxSamples = Math.ceil(this.FPS_LOW_THRESHOLD_SECONDS / (this.FPS_CHECK_INTERVAL / 1000))
+    if (this.fpsHistory.length > maxSamples) {
+      this.fpsHistory = this.fpsHistory.slice(-maxSamples)
+    }
+
+    // Need enough samples before deciding
+    if (this.fpsHistory.length < maxSamples) return
+
+    // Check if ALL samples in the window are below 50%
+    const allLow = this.fpsHistory.every(r => r < 0.5)
+    if (!allLow) return
+
+    const avgFpsRatio = this.fpsHistory.reduce((a, b) => a + b, 0) / this.fpsHistory.length
+    console.warn(`[StreamManager] FPS critically low: ${(avgFpsRatio * 100).toFixed(0)}% of target for ${this.FPS_LOW_THRESHOLD_SECONDS}s`)
+
+    if (this.autoRestartCount < this.MAX_AUTO_RESTARTS) {
+      this.autoRestartEncoder()
+    } else {
+      this.degradeQuality()
+    }
+  }
+
+  private async autoRestartEncoder(): Promise<void> {
+    this.autoRestartCount++
+    console.log(`[StreamManager] Auto-restarting encoder (attempt ${this.autoRestartCount}/${this.MAX_AUTO_RESTARTS})`)
+    this.emit('autoRestart', this.autoRestartCount)
+
+    // Reset FPS history to give the restart a clean window
+    this.fpsHistory = []
+
+    // Stop and restart encoder
+    if (this.encoder) {
+      await this.encoder.stop()
+
+      const rtmpTarget = this.config.streamKey
+        ? `${this.config.rtmpUrl}/${this.config.streamKey}`
+        : this.config.rtmpUrl
+
+      this.encoder = new VideoEncoder({
+        width: this.config.width,
+        height: this.config.height,
+        fps: this.config.fps,
+        videoBitrate: this.config.videoBitrate,
+        videoPreset: 'veryfast',
+        audioEnabled: true,
+        audioBitrate: 128,
+        audioSampleRate: 44100,
+        rtmpUrl: rtmpTarget,
+        hlsEnabled: this.config.hlsEnabled,
+        hlsPath: this.config.hlsPath,
+        bufferSize: 10000,
+        maxrate: Math.floor(this.config.videoBitrate * 1.5),
+      })
+
+      this.setupEncoderHandlers()
+
+      const started = await this.encoder.start()
+      if (!started) {
+        console.error('[StreamManager] Encoder restart failed')
+        this.emit('autoRestartFailed', this.autoRestartCount)
+      }
+    }
+  }
+
+  private degradeQuality(): void {
+    // Reduce resolution and bitrate as a last resort
+    const newBitrate = Math.max(1500, Math.floor(this.config.videoBitrate * 0.6))
+
+    console.warn(`[StreamManager] Auto-restart limit reached (${this.MAX_AUTO_RESTARTS}), degrading quality: bitrate ${this.config.videoBitrate} → ${newBitrate}`)
+
+    this.config.videoBitrate = newBitrate
+    this.encoder?.updateConfig({ videoBitrate: newBitrate })
+
+    // Reset counters so it can try restarts again at the new quality level
+    this.autoRestartCount = 0
+    this.fpsHistory = []
+
+    this.emit('qualityDegraded', { bitrate: newBitrate })
   }
 }
 

@@ -45,7 +45,7 @@ import {
   QBrain,
   FitnessMetrics,
 } from '../types'
-import { ANIMA, LEARNING, ZONES, METABOLISM, WORLD } from './constants'
+import { ANIMA, LEARNING, ZONES, METABOLISM, WORLD, FEATURES } from './constants'
 import { calculateEfficiencyBonus } from './AdaptiveEvolution'
 import {
   createQBrain,
@@ -97,6 +97,16 @@ import {
   createSoundEmission,
   getAvailableSoundType,
 } from './SoundEngine'
+import {
+  createInventory,
+  inheritInventory,
+  getAvailableRecipes,
+  canCraft,
+  craftTool,
+  useTool,
+  type Inventory,
+  type Recipe,
+} from './ToolSystem'
 import type { SoundEmission, CognitiveStateRef } from '../types'
 import {
   CognitiveState,
@@ -133,6 +143,9 @@ export type AnimaAction =
   | { type: 'socialize'; targetId: AnimaId }
   | { type: 'create' }
   | { type: 'flee'; fromId: AnimaId }
+  | { type: 'craft_tool'; recipe: Recipe }
+  | { type: 'use_tool'; toolId: string; purpose: 'harvest' | 'defense' | 'perception' | 'rest' }
+  | { type: 'share_tool'; targetId: AnimaId; toolId: string }
 
 // ============================================================================
 // COGNITIVE STATE HELPERS
@@ -277,6 +290,9 @@ export function createPrimordialAnima(tick: number): AnimaType {
     // FITNESS: Inizializzazione per selezione naturale
     fitness: generateInitialFitness(tick),
     offspringCount: 0,
+
+    // TOOL SYSTEM: Inventario iniziale
+    inventory: FEATURES.TOOL_SYSTEM ? createInventory() : undefined,
 
     // NEAT: Il cervello che evolve - NESSUN PALETTO!
     // La topologia della rete neurale si modifica di generazione in generazione
@@ -441,6 +457,9 @@ export function createChildAnima(
     fitness: generateInitialFitness(tick),
     offspringCount: 0,
 
+    // TOOL SYSTEM: Inventario ereditato (parte da vuoto con ricette apprese)
+    inventory: FEATURES.TOOL_SYSTEM ? inheritInventory(parent.inventory as Inventory | undefined) : undefined,
+
     // NEAT: Evoluzione topologica del cervello!
     // Il figlio eredita struttura+pesi dai genitori con crossover e mutazioni
     neatGenome: inheritNEATGenome(parent, otherParent, generation),
@@ -528,17 +547,192 @@ export function decideAction(
   // PRIORITÀ 1: NEAT - Il cervello che evolve senza paletti!
   // Comportamento 100% emergente dalla rete che evolve topologicamente
   if (anima.neatGenome) {
-    return decideWithNEAT(anima, nearbyAnimae, currentZone, currentCycle || 'day', currentTick)
+    return maybeOverrideWithToolAction(
+      decideWithNEAT(anima, nearbyAnimae, currentZone, currentCycle || 'day', currentTick),
+      nearbyAnimae, currentTick
+    )
   }
 
   // PRIORITÀ 2: Neural Network legacy (per Animae vecchie senza NEAT)
   if (brain.neuralNetwork) {
-    return decideWithNeuralNetwork(anima, nearbyAnimae, currentZone, currentCycle || 'day', cognitiveModifiers)
+    return maybeOverrideWithToolAction(
+      decideWithNeuralNetwork(anima, nearbyAnimae, currentZone, currentCycle || 'day', cognitiveModifiers),
+      nearbyAnimae, currentTick
+    )
   }
 
   // Fallback al sistema legacy se non c'è nessuna rete
   const action = decideLegacy(anima, nearbyAnimae, currentZone, personality, brain, energy)
-  return { action, updatedAnima: anima }
+  return maybeOverrideWithToolAction({ action, updatedAnima: anima }, nearbyAnimae, currentTick)
+}
+
+// ============================================================================
+// TOOL SYSTEM INTEGRATION
+// ============================================================================
+
+/**
+ * Probabilisticamente sovrascrive una decisione con un'azione tool.
+ * Gated dietro FEATURES.TOOL_SYSTEM. Bassa probabilità per non dominare il comportamento.
+ */
+function maybeOverrideWithToolAction(
+  result: { action: AnimaAction; updatedAnima: AnimaType },
+  nearbyAnimae: AnimaType[],
+  tick: number
+): { action: AnimaAction; updatedAnima: AnimaType } {
+  if (!FEATURES.TOOL_SYSTEM) return result
+
+  const anima = result.updatedAnima
+  const inventory = anima.inventory as Inventory | undefined
+  if (!inventory) return result
+
+  // Bassa probabilità di azione tool per tick (5%) — non domina il comportamento
+  if (!randomChance(0.05)) return result
+
+  // Prova a craftare se ha ricette disponibili e energia sufficiente
+  if (anima.energy > 40 && anima.personality.creativity > 0.4) {
+    const recipes = getAvailableRecipes(anima)
+    const craftable = recipes.filter(r => r.resultType === 'tool' && canCraft(anima, inventory, r).canCraft)
+
+    if (craftable.length > 0) {
+      const recipe = craftable[Math.floor(Math.random() * craftable.length)]
+      return {
+        action: { type: 'craft_tool', recipe },
+        updatedAnima: anima,
+      }
+    }
+  }
+
+  // Prova a usare uno strumento se ne ha
+  if (inventory.tools.length > 0) {
+    const tool = inventory.tools.find(t => t.durability > 0)
+    if (tool) {
+      const purpose = tool.type === 'shelter' || tool.type === 'anchor' ? 'rest' as const
+        : tool.type === 'weapon' ? 'defense' as const
+        : tool.type === 'lens' ? 'perception' as const
+        : 'harvest' as const
+      return {
+        action: { type: 'use_tool', toolId: tool.id, purpose },
+        updatedAnima: anima,
+      }
+    }
+  }
+
+  // Prova a condividere uno strumento con un legame forte
+  if (inventory.tools.length > 1 && anima.personality.sociality > 0.6) {
+    const bondedNearby = nearbyAnimae.filter(other =>
+      anima.relationships.some(r => r.targetId === other.id && r.strength > 0.6)
+    )
+    if (bondedNearby.length > 0) {
+      const target = bondedNearby[0]
+      const toolToShare = inventory.tools[inventory.tools.length - 1]
+      return {
+        action: { type: 'share_tool', targetId: target.id, toolId: toolToShare.id },
+        updatedAnima: anima,
+      }
+    }
+  }
+
+  return result
+}
+
+/**
+ * Esegue un'azione craft_tool: consuma materiali, produce strumento, crea memoria.
+ */
+export function executeCraftTool(
+  anima: AnimaType,
+  recipe: Recipe,
+  tick: number
+): AnimaType {
+  const inventory = anima.inventory as Inventory | undefined
+  if (!inventory) return anima
+
+  const result = craftTool(anima, inventory, recipe, tick)
+  if (!result) return anima
+
+  return {
+    ...anima,
+    inventory: result.inventory,
+    energy: Math.max(0, anima.energy - 5), // Costo energetico crafting
+    memories: [
+      ...anima.memories.slice(-49),
+      {
+        id: generateId(),
+        tick,
+        type: 'discovery' as MemoryType,
+        data: { toolName: result.tool.name, toolType: result.tool.type },
+        intensity: 0.8,
+      },
+    ],
+  }
+}
+
+/**
+ * Esegue un'azione use_tool: applica bonus, riduce durabilità.
+ */
+export function executeUseTool(
+  anima: AnimaType,
+  toolId: string
+): AnimaType {
+  const inventory = anima.inventory as Inventory | undefined
+  if (!inventory) return anima
+
+  const newInventory = useTool(inventory, toolId, 1)
+  // Rimuovi strumenti rotti
+  const cleanedInventory: Inventory = {
+    ...newInventory,
+    tools: newInventory.tools.filter(t => t.durability > 0),
+  }
+
+  const tool = inventory.tools.find(t => t.id === toolId)
+  const energyBonus = tool?.type === 'shelter' || tool?.type === 'anchor' ? 3 : 0
+
+  return {
+    ...anima,
+    inventory: cleanedInventory,
+    energy: Math.min(100, anima.energy + energyBonus),
+  }
+}
+
+/**
+ * Esegue un'azione share_tool: trasferisce strumento a un'Anima legata.
+ */
+export function executeShareTool(
+  anima: AnimaType,
+  targetAnima: AnimaType,
+  toolId: string,
+  tick: number
+): { giver: AnimaType; receiver: AnimaType } {
+  const giverInv = anima.inventory as Inventory | undefined
+  const receiverInv = targetAnima.inventory as Inventory | undefined
+  if (!giverInv || !receiverInv) return { giver: anima, receiver: targetAnima }
+
+  const toolIndex = giverInv.tools.findIndex(t => t.id === toolId)
+  if (toolIndex === -1) return { giver: anima, receiver: targetAnima }
+
+  const tool = giverInv.tools[toolIndex]
+  const newGiverTools = [...giverInv.tools]
+  newGiverTools.splice(toolIndex, 1)
+
+  return {
+    giver: {
+      ...anima,
+      inventory: { ...giverInv, tools: newGiverTools },
+      memories: [
+        ...anima.memories.slice(-49),
+        {
+          id: generateId(),
+          tick,
+          type: 'social' as MemoryType,
+          data: { shared: tool.name, targetId: targetAnima.id },
+          intensity: 0.6,
+        },
+      ],
+    },
+    receiver: {
+      ...targetAnima,
+      inventory: { ...receiverInv, tools: [...receiverInv.tools, tool] },
+    },
+  }
 }
 
 // ============================================================================
@@ -2273,7 +2467,16 @@ export function shareGlyph(
 /** Tick di aging per un'Anima */
 export function ageAnima(anima: AnimaType, tick: number, zone: ZoneType): AnimaType {
   const zoneModifier = ZONES[zone].modifiers.energyDrain
-  const energyDrain = ANIMA.BASE_ENERGY_DRAIN * zoneModifier
+  let energyDrain = ANIMA.BASE_ENERGY_DRAIN * zoneModifier
+
+  // Tool bonus: shelter/anchor riducono energy drain
+  if (FEATURES.TOOL_SYSTEM && anima.inventory) {
+    const inv = anima.inventory as Inventory
+    const hasShelter = inv.tools.some(t => (t.type === 'shelter' || t.type === 'anchor') && t.durability > 0)
+    if (hasShelter) {
+      energyDrain *= 0.85 // 15% riduzione
+    }
+  }
 
   const newEnergy = Math.max(0, anima.energy - energyDrain)
   const newAge = anima.age + 1
@@ -2656,17 +2859,25 @@ export function calculateFitness(
     computationalEfficiency = 0.5 + calculateEfficiencyBonus(anima.neatGenome)
   }
 
+  // 8. TOOL MASTERY: possesso e uso di strumenti
+  let toolMastery = 0
+  if (FEATURES.TOOL_SYSTEM && anima.inventory) {
+    const inv = anima.inventory as Inventory
+    toolMastery = Math.min(1, inv.tools.length * 0.25 + (inv.materials.size > 0 ? 0.1 : 0))
+  }
+
   // === CALCOLA FITNESS TOTALE ===
   // Pesi per ogni componente (devono sommare a 1)
   // ADAPTIVE: L'efficienza computazionale permette più popolazione
   const weights = {
-    survival: 0.22,           // 22% - Sopravvivenza è importante
-    energyEfficiency: 0.18,   // 18% - Gestione energia
-    socialSuccess: 0.13,      // 13% - Relazioni sociali
-    reproductiveSuccess: 0.18,// 18% - Riproduzione è fondamentale
-    culturalContribution: 0.09,// 9% - Cultura e linguaggio
-    environmentalAdaptation: 0.10, // 10% - Adattamento ambiente
-    computationalEfficiency: 0.10, // 10% - META: Efficienza rete neurale
+    survival: 0.20,           // 20% - Sopravvivenza è importante
+    energyEfficiency: 0.17,   // 17% - Gestione energia
+    socialSuccess: 0.12,      // 12% - Relazioni sociali
+    reproductiveSuccess: 0.17,// 17% - Riproduzione è fondamentale
+    culturalContribution: 0.08,// 8% - Cultura e linguaggio
+    environmentalAdaptation: 0.09, // 9% - Adattamento ambiente
+    computationalEfficiency: 0.09, // 9% - META: Efficienza rete neurale
+    toolMastery: 0.08,        // 8% - Uso strumenti
   }
 
   const total = clamp(
@@ -2676,7 +2887,8 @@ export function calculateFitness(
     reproductiveSuccess * weights.reproductiveSuccess +
     culturalContribution * weights.culturalContribution +
     environmentalAdaptation * weights.environmentalAdaptation +
-    computationalEfficiency * weights.computationalEfficiency,
+    computationalEfficiency * weights.computationalEfficiency +
+    toolMastery * weights.toolMastery,
     0,
     1
   )

@@ -20,6 +20,14 @@ import * as fs from 'fs'
 // TYPES
 // ============================================================================
 
+export interface HLSVariant {
+  name: string
+  width: number
+  height: number
+  videoBitrate: number        // kbps
+  audioBitrate: number        // kbps
+}
+
 export interface EncoderConfig {
   // Video settings
   width: number
@@ -37,6 +45,10 @@ export interface EncoderConfig {
   rtmpUrl?: string            // e.g., rtmp://live.twitch.tv/app/STREAM_KEY
   hlsEnabled: boolean
   hlsPath?: string            // Directory for HLS segments
+  hlsSegmentDuration: number  // seconds per segment
+  hlsPlaylistSize: number     // max segments in playlist
+  hlsAdaptive: boolean        // enable adaptive bitrate variants
+  hlsVariants: HLSVariant[]   // quality variants for ABR
 
   // Buffer settings
   bufferSize: number          // KB
@@ -51,6 +63,9 @@ export interface EncoderStats {
   encoderFps: number
   uptime: number
   lastError: string | null
+  hlsEnabled: boolean
+  hlsVariantCount: number
+  hlsSegmentsWritten: number
 }
 
 export type EncoderState = 'stopped' | 'starting' | 'running' | 'error' | 'stopping'
@@ -58,6 +73,12 @@ export type EncoderState = 'stopped' | 'starting' | 'running' | 'error' | 'stopp
 // ============================================================================
 // CONSTANTS
 // ============================================================================
+
+const HLS_DEFAULT_VARIANTS: HLSVariant[] = [
+  { name: '720p', width: 1280, height: 720, videoBitrate: 4500, audioBitrate: 128 },
+  { name: '480p', width: 854,  height: 480, videoBitrate: 2000, audioBitrate: 96  },
+  { name: '360p', width: 640,  height: 360, videoBitrate: 1000, audioBitrate: 64  },
+]
 
 const DEFAULT_CONFIG: EncoderConfig = {
   width: 1280,
@@ -71,6 +92,10 @@ const DEFAULT_CONFIG: EncoderConfig = {
   rtmpUrl: undefined,
   hlsEnabled: false,
   hlsPath: './output/hls',
+  hlsSegmentDuration: 2,
+  hlsPlaylistSize: 10,
+  hlsAdaptive: true,
+  hlsVariants: HLS_DEFAULT_VARIANTS,
   bufferSize: 10000,
   maxrate: 6000,
 }
@@ -88,6 +113,8 @@ export class VideoEncoder extends EventEmitter {
   private frameBuffer: Buffer[] = []
   private maxBufferSize: number = 10  // Max frames to buffer
   private writeReady: boolean = true
+  private hlsSegmentsWritten: number = 0
+  private hlsMasterPlaylistWritten: boolean = false
 
   constructor(config: Partial<EncoderConfig> = {}) {
     super()
@@ -100,6 +127,9 @@ export class VideoEncoder extends EventEmitter {
       encoderFps: 0,
       uptime: 0,
       lastError: null,
+      hlsEnabled: this.config.hlsEnabled,
+      hlsVariantCount: this.config.hlsAdaptive ? this.config.hlsVariants.length : (this.config.hlsEnabled ? 1 : 0),
+      hlsSegmentsWritten: 0,
     }
   }
 
@@ -123,9 +153,19 @@ export class VideoEncoder extends EventEmitter {
       this.config.rtmpUrl = rtmpUrl
     }
 
-    // Ensure HLS directory exists
+    // Ensure HLS directories exist
     if (this.config.hlsEnabled && this.config.hlsPath) {
       await this.ensureDir(this.config.hlsPath)
+      if (this.config.hlsAdaptive) {
+        for (const variant of this.config.hlsVariants) {
+          await this.ensureDir(path.join(this.config.hlsPath, variant.name))
+        }
+      }
+      // Write master playlist for adaptive streams
+      if (this.config.hlsAdaptive && !this.hlsMasterPlaylistWritten) {
+        await this.writeMasterPlaylist()
+        this.hlsMasterPlaylistWritten = true
+      }
     }
 
     try {
@@ -234,6 +274,9 @@ export class VideoEncoder extends EventEmitter {
       ...this.stats,
       uptime: this.state === 'running' ? Date.now() - this.startTime : 0,
       encoderFps: this.stats.framesEncoded / Math.max(1, (Date.now() - this.startTime) / 1000),
+      hlsEnabled: this.config.hlsEnabled,
+      hlsVariantCount: this.config.hlsAdaptive ? this.config.hlsVariants.length : (this.config.hlsEnabled ? 1 : 0),
+      hlsSegmentsWritten: this.hlsSegmentsWritten,
     }
   }
 
@@ -279,8 +322,14 @@ export class VideoEncoder extends EventEmitter {
           this.stats.currentBitrate = parseFloat(bitrateMatch[1])
         }
 
-        // Check for errors
-        if (output.includes('Error') || output.includes('error')) {
+        // Track HLS segment writes
+        if (output.includes('.ts\'') || output.includes('segment_')) {
+          this.hlsSegmentsWritten++
+          this.stats.hlsSegmentsWritten = this.hlsSegmentsWritten
+        }
+
+        // Check for errors (skip "Opening" lines that contain .ts paths)
+        if ((output.includes('Error') || output.includes('error')) && !output.includes('Opening')) {
           console.error('[VideoEncoder] FFmpeg error:', output)
           this.stats.lastError = output.slice(0, 200)
           this.emit('ffmpegError', output)
@@ -320,6 +369,9 @@ export class VideoEncoder extends EventEmitter {
     const { config } = this
     const args: string[] = []
 
+    // Overwrite output files
+    args.push('-y')
+
     // Input settings (raw video)
     args.push(
       '-f', 'rawvideo',
@@ -337,63 +389,163 @@ export class VideoEncoder extends EventEmitter {
       )
     }
 
-    // Video encoding
-    args.push(
-      '-c:v', 'libx264',
-      '-preset', config.videoPreset,
-      '-tune', 'zerolatency',
-      '-b:v', `${config.videoBitrate}k`,
-      '-maxrate', `${config.maxrate}k`,
-      '-bufsize', `${config.bufferSize}k`,
-      '-pix_fmt', 'yuv420p',
-      '-g', (config.fps * 2).toString(),  // Keyframe every 2 seconds
-      '-keyint_min', config.fps.toString()
-    )
-
-    // Audio encoding
-    if (config.audioEnabled) {
-      args.push(
-        '-c:a', 'aac',
-        '-b:a', `${config.audioBitrate}k`,
-        '-ar', config.audioSampleRate.toString()
-      )
-    }
-
     // Output(s)
     const outputs: string[] = []
+    let outputIndex = 0
 
     // RTMP output
     if (config.rtmpUrl) {
-      outputs.push('-f', 'flv', config.rtmpUrl)
+      args.push(
+        '-map', '0:v', '-map', '1:a',
+        '-c:v', 'libx264',
+        '-preset', config.videoPreset,
+        '-tune', 'zerolatency',
+        '-b:v', `${config.videoBitrate}k`,
+        '-maxrate', `${config.maxrate}k`,
+        '-bufsize', `${config.bufferSize}k`,
+        '-pix_fmt', 'yuv420p',
+        '-g', (config.fps * 2).toString(),
+        '-keyint_min', config.fps.toString(),
+      )
+      if (config.audioEnabled) {
+        args.push(
+          '-c:a', 'aac',
+          '-b:a', `${config.audioBitrate}k`,
+          '-ar', config.audioSampleRate.toString(),
+        )
+      }
+      args.push('-f', 'flv', config.rtmpUrl)
+      outputIndex++
     }
 
-    // HLS output
+    // HLS output(s)
     if (config.hlsEnabled && config.hlsPath) {
-      const hlsPlaylist = path.join(config.hlsPath, 'live.m3u8')
-      const hlsSegment = path.join(config.hlsPath, 'segment_%d.ts')
+      if (config.hlsAdaptive && config.hlsVariants.length > 0) {
+        // Adaptive bitrate: one output per variant using filter_complex for scaling
+        this.buildAdaptiveHLSArgs(args, config)
+      } else {
+        // Single-quality HLS
+        this.buildSingleHLSArgs(args, config, outputIndex === 0)
+      }
+    }
 
-      outputs.push(
-        '-f', 'hls',
-        '-hls_time', '2',
-        '-hls_list_size', '10',
-        '-hls_flags', 'delete_segments+append_list',
-        '-hls_segment_filename', hlsSegment,
-        hlsPlaylist
+    // If no outputs specified, encode to null (for testing)
+    if (!config.rtmpUrl && !(config.hlsEnabled && config.hlsPath)) {
+      console.warn('[VideoEncoder] No output specified, encoding to null')
+      args.push(
+        '-c:v', 'libx264', '-preset', config.videoPreset,
+        '-pix_fmt', 'yuv420p',
+        '-f', 'null', '-',
       )
     }
 
-    // If no outputs specified, output to null (for testing)
-    if (outputs.length === 0) {
-      console.warn('[VideoEncoder] No output specified, encoding to null')
-      outputs.push('-f', 'null', '-')
+    return args
+  }
+
+  private buildSingleHLSArgs(args: string[], config: EncoderConfig, isPrimary: boolean): void {
+    const hlsPlaylist = path.join(config.hlsPath!, 'live.m3u8')
+    const hlsSegment = path.join(config.hlsPath!, 'segment_%03d.ts')
+
+    if (isPrimary) {
+      args.push(
+        '-c:v', 'libx264',
+        '-preset', config.videoPreset,
+        '-tune', 'zerolatency',
+        '-b:v', `${config.videoBitrate}k`,
+        '-maxrate', `${config.maxrate}k`,
+        '-bufsize', `${config.bufferSize}k`,
+        '-pix_fmt', 'yuv420p',
+        '-g', (config.fps * 2).toString(),
+        '-keyint_min', config.fps.toString(),
+      )
+      if (config.audioEnabled) {
+        args.push(
+          '-c:a', 'aac',
+          '-b:a', `${config.audioBitrate}k`,
+          '-ar', config.audioSampleRate.toString(),
+        )
+      }
     }
 
-    args.push(...outputs)
+    args.push(
+      '-f', 'hls',
+      '-hls_time', config.hlsSegmentDuration.toString(),
+      '-hls_list_size', config.hlsPlaylistSize.toString(),
+      '-hls_flags', 'delete_segments+append_list+independent_segments',
+      '-hls_segment_filename', hlsSegment,
+      hlsPlaylist,
+    )
+  }
 
-    // Overwrite output files
-    args.unshift('-y')
+  private buildAdaptiveHLSArgs(args: string[], config: EncoderConfig): void {
+    // Build filter_complex for scaling to multiple resolutions
+    const filters: string[] = []
+    const mapArgs: string[] = []
 
-    return args
+    for (let i = 0; i < config.hlsVariants.length; i++) {
+      const v = config.hlsVariants[i]
+      const variantDir = path.join(config.hlsPath!, v.name)
+      const hlsPlaylist = path.join(variantDir, 'stream.m3u8')
+      const hlsSegment = path.join(variantDir, 'segment_%03d.ts')
+
+      // Scale filter for each variant
+      filters.push(`[0:v]scale=${v.width}:${v.height}[v${i}]`)
+
+      // Map and encode each variant
+      mapArgs.push(
+        `-map`, `[v${i}]`,
+        ...(config.audioEnabled ? ['-map', '1:a'] : []),
+        `-c:v:${i}`, 'libx264',
+        `-preset`, config.videoPreset,
+        `-b:v:${i}`, `${v.videoBitrate}k`,
+        `-maxrate:v:${i}`, `${Math.floor(v.videoBitrate * 1.5)}k`,
+        `-bufsize:v:${i}`, `${Math.floor(v.videoBitrate * 2)}k`,
+        `-pix_fmt`, 'yuv420p',
+        `-g`, (config.fps * 2).toString(),
+        `-keyint_min`, config.fps.toString(),
+      )
+
+      if (config.audioEnabled) {
+        mapArgs.push(
+          `-c:a:${i}`, 'aac',
+          `-b:a:${i}`, `${v.audioBitrate}k`,
+          `-ar`, config.audioSampleRate.toString(),
+        )
+      }
+
+      mapArgs.push(
+        '-f', 'hls',
+        '-hls_time', config.hlsSegmentDuration.toString(),
+        '-hls_list_size', config.hlsPlaylistSize.toString(),
+        '-hls_flags', 'delete_segments+append_list+independent_segments',
+        '-hls_segment_filename', hlsSegment,
+        hlsPlaylist,
+      )
+    }
+
+    if (filters.length > 0) {
+      args.push('-filter_complex', filters.join(';'))
+    }
+    args.push(...mapArgs)
+  }
+
+  /**
+   * Write HLS master playlist for adaptive bitrate switching
+   */
+  private async writeMasterPlaylist(): Promise<void> {
+    if (!this.config.hlsPath || !this.config.hlsAdaptive) return
+
+    let playlist = '#EXTM3U\n#EXT-X-VERSION:3\n'
+
+    for (const variant of this.config.hlsVariants) {
+      const bandwidth = variant.videoBitrate * 1000 + variant.audioBitrate * 1000
+      playlist += `#EXT-X-STREAM-INF:BANDWIDTH=${bandwidth},RESOLUTION=${variant.width}x${variant.height},NAME="${variant.name}"\n`
+      playlist += `${variant.name}/stream.m3u8\n`
+    }
+
+    const masterPath = path.join(this.config.hlsPath, 'master.m3u8')
+    await fs.promises.writeFile(masterPath, playlist, 'utf-8')
+    console.log(`[VideoEncoder] HLS master playlist written: ${masterPath}`)
   }
 
   private cleanup(): void {
@@ -402,6 +554,7 @@ export class VideoEncoder extends EventEmitter {
     this.stats.isRunning = false
     this.frameBuffer = []
     this.writeReady = true
+    this.hlsMasterPlaylistWritten = false
     this.emit('stateChange', this.state)
     this.emit('stopped')
     console.log('[VideoEncoder] Cleaned up')
@@ -410,7 +563,7 @@ export class VideoEncoder extends EventEmitter {
   private async ensureDir(dirPath: string): Promise<void> {
     try {
       await fs.promises.mkdir(dirPath, { recursive: true })
-    } catch (error) {
+    } catch {
       // Directory might already exist
     }
   }

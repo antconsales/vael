@@ -6,12 +6,16 @@
  * Mostra informazioni sul mondo e permette interazioni.
  */
 
-import { useState } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import { AnimaSnapshot, SimulationStats } from '@/hooks/useVael'
 import { useVaelActions } from '@/hooks/useVael'
 import CognitivePanel from './CognitivePanel'
 import EmergentPanel from './EmergentPanel'
 import CommunicatePanel from './CommunicatePanel'
+import type { CameraShot } from '@/lib/kronos/CameraDirectorAI'
+import { Info, MessageCircle, Brain, Palette, Camera, Clock, GitBranch } from 'lucide-react'
+import TimelineTab from './TimelineTab'
+import LineageTreeTab from './LineageTreeTab'
 
 // ============================================================================
 // CONSTANTS
@@ -64,11 +68,16 @@ const EMOTION_EMOJI: Record<string, string> = {
 // COMPONENT
 // ============================================================================
 
+/** Camera shot with timestamp for history trail */
+export type CameraShotHistoryEntry = CameraShot & { timestamp: number }
+
 interface SidebarProps {
   stats: SimulationStats | null
   selectedAnima: AnimaSnapshot | null
   isConnected: boolean
   onClose?: () => void
+  /** Last 10 camera shot decisions for history trail */
+  cameraHistory?: CameraShotHistoryEntry[]
 }
 
 export default function Sidebar({
@@ -76,15 +85,33 @@ export default function Sidebar({
   selectedAnima,
   isConnected,
   onClose,
+  cameraHistory = [],
 }: SidebarProps) {
   // Simplified to 2 main tabs + expandable advanced section
-  const [activeTab, setActiveTab] = useState<'info' | 'interact'>('info')
+  const [activeTab, setActiveTab] = useState<'info' | 'interact' | 'timeline'>('info')
   const [showAdvanced, setShowAdvanced] = useState(false)
-  const [advancedTab, setAdvancedTab] = useState<'mind' | 'culture'>('mind')
+  const [advancedTab, setAdvancedTab] = useState<'mind' | 'culture' | 'camera' | 'lineage'>('mind')
   const actions = useVaelActions()
 
+  // Refs for animated underline
+  const mainTabsRef = useRef<HTMLDivElement>(null)
+  const [underlineStyle, setUnderlineStyle] = useState({ left: 0, width: 0 })
+
+  // Update underline position on tab change
+  useEffect(() => {
+    const container = mainTabsRef.current
+    if (!container) return
+    const activeBtn = container.querySelector('[data-active="true"]') as HTMLElement
+    if (activeBtn) {
+      setUnderlineStyle({
+        left: activeBtn.offsetLeft,
+        width: activeBtn.offsetWidth,
+      })
+    }
+  }, [activeTab])
+
   return (
-    <div className="flex h-full flex-col bg-black/80 backdrop-blur-sm">
+    <div className="flex h-full flex-col bg-black/50 backdrop-blur-xl border-l border-white/[0.06] shadow-[inset_0_0_40px_rgba(255,255,255,0.02)]">
       {/* Header - simplified */}
       <div className="border-b border-white/10 p-3">
         <div className="flex items-center justify-between">
@@ -102,34 +129,88 @@ export default function Sidebar({
         </div>
       </div>
 
-      {/* Main Tabs - only 2 */}
-      <div className="flex border-b border-white/10">
-        <button
-          onClick={() => setActiveTab('info')}
-          className={`flex-1 px-3 py-2 text-sm transition-colors ${
-            activeTab === 'info'
-              ? 'bg-white/10 text-white'
-              : 'text-white/50 hover:text-white/80'
-          }`}
-        >
-          Info
-        </button>
-        <button
-          onClick={() => setActiveTab('interact')}
-          className={`flex-1 px-3 py-2 text-sm transition-colors ${
-            activeTab === 'interact'
-              ? 'bg-purple-500/20 text-purple-300'
-              : 'text-white/50 hover:text-white/80'
-          }`}
-        >
-          Interagisci
-        </button>
+      {/* Main Tabs - icon-based with animated underline */}
+      <div className="relative border-b border-white/10" ref={mainTabsRef}>
+        <div className="flex" role="tablist" aria-label="Pannelli principali">
+          <button
+            role="tab"
+            id="tab-info"
+            aria-selected={activeTab === 'info'}
+            aria-controls="panel-info"
+            onClick={() => setActiveTab('info')}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowRight') { setActiveTab('timeline'); (e.currentTarget.nextElementSibling as HTMLElement)?.focus() }
+              if (e.key === 'ArrowLeft') { setActiveTab('interact'); (e.currentTarget.parentElement?.lastElementChild as HTMLElement)?.focus() }
+            }}
+            tabIndex={activeTab === 'info' ? 0 : -1}
+            data-active={activeTab === 'info'}
+            className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-medium transition-colors ${
+              activeTab === 'info'
+                ? 'text-white'
+                : 'text-white/40 hover:text-white/70'
+            }`}
+          >
+            <Info size={15} />
+            <span>Info</span>
+          </button>
+          <button
+            role="tab"
+            id="tab-timeline"
+            aria-selected={activeTab === 'timeline'}
+            aria-controls="panel-timeline"
+            onClick={() => setActiveTab('timeline')}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowRight') { setActiveTab('interact'); (e.currentTarget.nextElementSibling as HTMLElement)?.focus() }
+              if (e.key === 'ArrowLeft') { setActiveTab('info'); (e.currentTarget.previousElementSibling as HTMLElement)?.focus() }
+            }}
+            tabIndex={activeTab === 'timeline' ? 0 : -1}
+            data-active={activeTab === 'timeline'}
+            className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-medium transition-colors ${
+              activeTab === 'timeline'
+                ? 'text-amber-300'
+                : 'text-white/40 hover:text-white/70'
+            }`}
+          >
+            <Clock size={15} />
+            <span>Storia</span>
+          </button>
+          <button
+            role="tab"
+            id="tab-interact"
+            aria-selected={activeTab === 'interact'}
+            aria-controls="panel-interact"
+            onClick={() => setActiveTab('interact')}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowRight') { setActiveTab('info'); (e.currentTarget.parentElement?.firstElementChild as HTMLElement)?.focus() }
+              if (e.key === 'ArrowLeft') { setActiveTab('timeline'); (e.currentTarget.previousElementSibling as HTMLElement)?.focus() }
+            }}
+            tabIndex={activeTab === 'interact' ? 0 : -1}
+            data-active={activeTab === 'interact'}
+            className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-medium transition-colors ${
+              activeTab === 'interact'
+                ? 'text-purple-300'
+                : 'text-white/40 hover:text-white/70'
+            }`}
+          >
+            <MessageCircle size={15} />
+            <span>Interagisci</span>
+          </button>
+        </div>
+        {/* Animated underline */}
+        <div
+          className="absolute bottom-0 h-0.5 transition-all duration-300 ease-in-out"
+          style={{
+            left: underlineStyle.left,
+            width: underlineStyle.width,
+            backgroundColor: activeTab === 'interact' ? 'rgb(216 180 254)' : activeTab === 'timeline' ? 'rgb(252 211 77)' : 'white',
+          }}
+        />
       </div>
 
       {/* Content */}
       <div className="flex-1 overflow-y-auto">
         {activeTab === 'info' && (
-          <div className="p-3 space-y-3">
+          <div id="panel-info" role="tabpanel" aria-labelledby="tab-info" className="p-3 space-y-3">
             {/* World info - always visible */}
             <WorldTabCompact stats={stats} />
 
@@ -144,8 +225,14 @@ export default function Sidebar({
           </div>
         )}
 
+        {activeTab === 'timeline' && (
+          <div id="panel-timeline" role="tabpanel" aria-labelledby="tab-timeline">
+            <TimelineTab stats={stats} />
+          </div>
+        )}
+
         {activeTab === 'interact' && (
-          <div className="p-3 space-y-3">
+          <div id="panel-interact" role="tabpanel" aria-labelledby="tab-interact" className="p-3 space-y-3">
             {/* Talk with Anima */}
             {selectedAnima ? (
               <CommunicatePanel
@@ -170,32 +257,76 @@ export default function Sidebar({
       <div className="border-t border-white/10">
         <button
           onClick={() => setShowAdvanced(!showAdvanced)}
+          aria-expanded={showAdvanced}
+          aria-controls="advanced-panel"
           className="w-full px-3 py-2 text-xs text-white/40 hover:text-white/60 flex items-center justify-between"
         >
           <span>Avanzato</span>
-          <span className={`transition-transform ${showAdvanced ? 'rotate-180' : ''}`}>▼</span>
+          <span className={`transition-transform duration-200 ${showAdvanced ? 'rotate-180' : ''}`}>▼</span>
         </button>
 
         {showAdvanced && (
-          <div className="border-t border-white/5">
-            {/* Advanced tabs */}
-            <div className="flex text-xs">
+          <div id="advanced-panel" className="border-t border-white/5">
+            {/* Advanced tabs - icon-based */}
+            <div className="flex text-xs" role="tablist" aria-label="Pannelli avanzati">
               <button
+                role="tab"
+                aria-selected={advancedTab === 'mind'}
+                aria-controls="panel-mind"
+                tabIndex={advancedTab === 'mind' ? 0 : -1}
                 onClick={() => setAdvancedTab('mind')}
-                className={`flex-1 px-2 py-1.5 ${advancedTab === 'mind' ? 'bg-purple-500/20 text-purple-300' : 'text-white/40'}`}
+                className={`flex-1 flex items-center justify-center gap-1 px-2 py-2 transition-colors ${
+                  advancedTab === 'mind' ? 'bg-purple-500/20 text-purple-300' : 'text-white/40 hover:text-white/60'
+                }`}
               >
-                Mente
+                <Brain size={13} />
+                <span>Mente</span>
               </button>
               <button
+                role="tab"
+                aria-selected={advancedTab === 'culture'}
+                aria-controls="panel-culture"
+                tabIndex={advancedTab === 'culture' ? 0 : -1}
                 onClick={() => setAdvancedTab('culture')}
-                className={`flex-1 px-2 py-1.5 ${advancedTab === 'culture' ? 'bg-amber-500/20 text-amber-300' : 'text-white/40'}`}
+                className={`flex-1 flex items-center justify-center gap-1 px-2 py-2 transition-colors ${
+                  advancedTab === 'culture' ? 'bg-amber-500/20 text-amber-300' : 'text-white/40 hover:text-white/60'
+                }`}
               >
-                Cultura
+                <Palette size={13} />
+                <span>Cultura</span>
+              </button>
+              <button
+                role="tab"
+                aria-selected={advancedTab === 'camera'}
+                aria-controls="panel-camera"
+                tabIndex={advancedTab === 'camera' ? 0 : -1}
+                onClick={() => setAdvancedTab('camera')}
+                className={`flex-1 flex items-center justify-center gap-1 px-2 py-2 transition-colors ${
+                  advancedTab === 'camera' ? 'bg-cyan-500/20 text-cyan-300' : 'text-white/40 hover:text-white/60'
+                }`}
+              >
+                <Camera size={13} />
+                <span>Camera</span>
+              </button>
+              <button
+                role="tab"
+                aria-selected={advancedTab === 'lineage'}
+                aria-controls="panel-lineage"
+                tabIndex={advancedTab === 'lineage' ? 0 : -1}
+                onClick={() => setAdvancedTab('lineage')}
+                className={`flex-1 flex items-center justify-center gap-1 px-2 py-2 transition-colors ${
+                  advancedTab === 'lineage' ? 'bg-emerald-500/20 text-emerald-300' : 'text-white/40 hover:text-white/60'
+                }`}
+              >
+                <GitBranch size={13} />
+                <span>Linea</span>
               </button>
             </div>
-            <div className="p-3 max-h-48 overflow-y-auto">
+            <div className="p-3 max-h-48 overflow-y-auto" role="tabpanel" id={`panel-${advancedTab}`} aria-label={advancedTab}>
               {advancedTab === 'mind' && <MindTab anima={selectedAnima} />}
               {advancedTab === 'culture' && <EmergentPanel isVisible={true} />}
+              {advancedTab === 'camera' && <CameraHistoryTab history={cameraHistory} />}
+              {advancedTab === 'lineage' && <LineageTreeTab animaId={selectedAnima?.id ?? null} animaName={selectedAnima?.name ?? null} />}
             </div>
           </div>
         )}
@@ -304,6 +435,60 @@ function ActionsTabCompact({ actions }: { actions: ReturnType<typeof useVaelActi
       >
         💫 Stimolo
       </button>
+    </div>
+  )
+}
+
+// ============================================================================
+// CAMERA HISTORY TAB
+// ============================================================================
+
+const SHOT_ICONS: Record<string, string> = {
+  panoramic: '🌅',
+  aerial: '🦅',
+  tracking: '🎯',
+  group: '👥',
+  close_up: '🔍',
+  wander: '🌀',
+  sweeping: '🎬',
+}
+
+function CameraHistoryTab({ history }: { history: CameraShotHistoryEntry[] }) {
+  if (history.length === 0) {
+    return (
+      <div className="text-center py-4 text-white/40 text-xs">
+        Nessuna decisione camera ancora
+      </div>
+    )
+  }
+
+  const timeAgo = (ts: number): string => {
+    const sec = Math.floor((Date.now() - ts) / 1000)
+    if (sec < 60) return `${sec}s fa`
+    return `${Math.floor(sec / 60)}m fa`
+  }
+
+  return (
+    <div className="space-y-1.5">
+      {history.map((shot, i) => (
+        <div
+          key={shot.timestamp}
+          className={`rounded px-2 py-1.5 text-xs ${
+            i === 0 ? 'bg-cyan-500/10 border border-cyan-500/20' : 'bg-white/5'
+          }`}
+        >
+          <div className="flex items-center justify-between mb-0.5">
+            <span className="flex items-center gap-1.5">
+              <span>{SHOT_ICONS[shot.type] || '📷'}</span>
+              <span className={`font-medium uppercase tracking-wider ${i === 0 ? 'text-cyan-300' : 'text-white/70'}`}>
+                {shot.type.replace('_', ' ')}
+              </span>
+            </span>
+            <span className="text-white/30">{timeAgo(shot.timestamp)}</span>
+          </div>
+          <p className="text-white/40 leading-tight line-clamp-1">{shot.reason}</p>
+        </div>
+      ))}
     </div>
   )
 }

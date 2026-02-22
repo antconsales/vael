@@ -181,12 +181,36 @@ const EVENTSUB_TYPES = {
 // TWITCH EVENTSUB HANDLER
 // ============================================================================
 
+export interface EventSubStats {
+  totalEventsReceived: number
+  totalEventsProcessed: number
+  duplicatesBlocked: number
+  invalidSignatures: number
+  expiredMessages: number
+  subscriptionRevocations: number
+  lastEventAt: number
+  errors: { timestamp: number; message: string }[]
+  activeSubscriptions: Map<string, { id: string; type: string; status: string; createdAt: string }>
+}
+
 export class TwitchEventSub extends EventEmitter {
   private config: TwitchEventSubConfig | null = null
   private processedMessages: Map<string, number> = new Map()
   private cleanupInterval: NodeJS.Timeout | null = null
+  private healthCheckInterval: NodeJS.Timeout | null = null
   private accessToken: string | null = null
   private tokenExpiry: number = 0
+  private stats: EventSubStats = {
+    totalEventsReceived: 0,
+    totalEventsProcessed: 0,
+    duplicatesBlocked: 0,
+    invalidSignatures: 0,
+    expiredMessages: 0,
+    subscriptionRevocations: 0,
+    lastEventAt: 0,
+    errors: [],
+    activeSubscriptions: new Map(),
+  }
 
   constructor() {
     super()
@@ -270,27 +294,31 @@ export class TwitchEventSub extends EventEmitter {
     const timestamp = headers[TWITCH_MESSAGE_TIMESTAMP_HEADER]
     const signature = headers[TWITCH_MESSAGE_SIGNATURE_HEADER]
 
+    this.stats.totalEventsReceived++
+
     // Validate required headers
     if (!messageType || !messageId || !timestamp || !signature) {
-      console.error('[TwitchEventSub] Missing required headers')
+      this.recordError('Missing required headers')
       return { status: 400, body: 'Missing required headers' }
     }
 
     // Verify signature
     if (!this.verifySignature(messageId, timestamp, body, signature)) {
-      console.error('[TwitchEventSub] Invalid signature')
+      this.stats.invalidSignatures++
+      this.recordError(`Invalid signature for message ${messageId}`)
       return { status: 403, body: 'Invalid signature' }
     }
 
     // Verify timestamp
     if (!this.verifyTimestamp(timestamp)) {
-      console.error('[TwitchEventSub] Message too old')
+      this.stats.expiredMessages++
+      this.recordError(`Expired message ${messageId} (timestamp: ${timestamp})`)
       return { status: 403, body: 'Message too old' }
     }
 
     // Check for duplicate
     if (this.isMessageProcessed(messageId)) {
-      console.log('[TwitchEventSub] Duplicate message, ignoring')
+      this.stats.duplicatesBlocked++
       return { status: 200, body: null }
     }
 
@@ -316,13 +344,26 @@ export class TwitchEventSub extends EventEmitter {
 
       case 'notification':
         // Process event
+        this.stats.totalEventsProcessed++
+        this.stats.lastEventAt = Date.now()
         await this.processEvent(message)
         return { status: 200, body: null }
 
       case 'revocation':
-        // Subscription was revoked
-        console.warn('[TwitchEventSub] Subscription revoked:', message.payload.subscription?.type)
+        // Subscription was revoked — schedule re-subscription
+        this.stats.subscriptionRevocations++
+        const revokedType = message.payload.subscription?.type
+        const revokedId = message.payload.subscription?.id
+        console.warn(`[TwitchEventSub] Subscription revoked: ${revokedType} (${revokedId})`)
+        this.recordError(`Subscription revoked: ${revokedType}`)
+        if (revokedId) {
+          this.stats.activeSubscriptions.delete(revokedId)
+        }
         this.emit('revocation', message.payload.subscription)
+        // Auto re-subscribe after revocation
+        if (revokedType) {
+          this.scheduleResubscribe(revokedType)
+        }
         return { status: 200, body: null }
 
       default:
@@ -346,6 +387,9 @@ export class TwitchEventSub extends EventEmitter {
       return false
     }
 
+    // Clean up any stale subscriptions before creating new ones
+    await this.cleanupStaleSubscriptions(token)
+
     const subscriptions = [
       { type: EVENTSUB_TYPES.SUBSCRIBE, version: '1' },
       { type: EVENTSUB_TYPES.SUBSCRIPTION_GIFT, version: '1' },
@@ -363,7 +407,78 @@ export class TwitchEventSub extends EventEmitter {
     }
 
     console.log(`[TwitchEventSub] Subscribed to ${successCount}/${subscriptions.length} events`)
+
+    // Start periodic health check for subscriptions
+    this.startHealthCheck()
+
     return successCount > 0
+  }
+
+  /**
+   * Get telemetry stats
+   */
+  getStats(): EventSubStats {
+    return { ...this.stats }
+  }
+
+  /**
+   * List currently active subscriptions from Twitch API
+   */
+  async listSubscriptions(): Promise<{ id: string; type: string; status: string }[]> {
+    const token = await this.getAccessToken()
+    if (!token || !this.config) return []
+
+    try {
+      const response = await fetch('https://api.twitch.tv/helix/eventsub/subscriptions', {
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Client-Id': this.config.clientId,
+        },
+      })
+
+      if (!response.ok) return []
+
+      const data = await response.json()
+      return (data.data || []).map((s: { id: string; type: string; status: string }) => ({
+        id: s.id,
+        type: s.type,
+        status: s.status,
+      }))
+    } catch (error) {
+      this.recordError(`Failed to list subscriptions: ${(error as Error).message}`)
+      return []
+    }
+  }
+
+  /**
+   * Delete a specific subscription
+   */
+  async deleteSubscription(subscriptionId: string): Promise<boolean> {
+    const token = await this.getAccessToken()
+    if (!token || !this.config) return false
+
+    try {
+      const response = await fetch(
+        `https://api.twitch.tv/helix/eventsub/subscriptions?id=${subscriptionId}`,
+        {
+          method: 'DELETE',
+          headers: {
+            'Authorization': `Bearer ${token}`,
+            'Client-Id': this.config.clientId,
+          },
+        },
+      )
+
+      if (response.ok || response.status === 204) {
+        this.stats.activeSubscriptions.delete(subscriptionId)
+        console.log(`[TwitchEventSub] Deleted subscription ${subscriptionId}`)
+        return true
+      }
+      return false
+    } catch (error) {
+      this.recordError(`Failed to delete subscription ${subscriptionId}: ${(error as Error).message}`)
+      return false
+    }
   }
 
   /**
@@ -448,15 +563,26 @@ export class TwitchEventSub extends EventEmitter {
       })
 
       if (!response.ok) {
-        const error = await response.text()
-        console.error(`[TwitchEventSub] Failed to subscribe to ${type}:`, error)
+        const errorText = await response.text()
+        this.recordError(`Failed to subscribe to ${type}: ${errorText}`)
         return false
+      }
+
+      const data = await response.json()
+      const subData = data.data?.[0]
+      if (subData) {
+        this.stats.activeSubscriptions.set(subData.id, {
+          id: subData.id,
+          type: subData.type,
+          status: subData.status,
+          createdAt: subData.created_at,
+        })
       }
 
       console.log(`[TwitchEventSub] Subscribed to ${type}`)
       return true
     } catch (error) {
-      console.error(`[TwitchEventSub] Error subscribing to ${type}:`, error)
+      this.recordError(`Error subscribing to ${type}: ${(error as Error).message}`)
       return false
     }
   }
@@ -622,6 +748,133 @@ export class TwitchEventSub extends EventEmitter {
   }
 
   // ============================================================================
+  // RECONNECTION & HEALTH
+  // ============================================================================
+
+  /**
+   * Schedule re-subscription after a revocation (with backoff)
+   */
+  private scheduleResubscribe(eventType: string): void {
+    const delay = 5000 + Math.random() * 5000 // 5-10s jitter
+    console.log(`[TwitchEventSub] Re-subscribing to ${eventType} in ${Math.round(delay)}ms`)
+
+    setTimeout(async () => {
+      const token = await this.getAccessToken()
+      if (!token) return
+
+      const version = eventType === EVENTSUB_TYPES.FOLLOW ? '2' : '1'
+      const success = await this.createSubscription(eventType, version, token)
+      if (success) {
+        console.log(`[TwitchEventSub] Re-subscribed to ${eventType} successfully`)
+        this.emit('resubscribed', eventType)
+      } else {
+        this.recordError(`Failed to re-subscribe to ${eventType}`)
+        // Retry once more after longer delay
+        setTimeout(() => this.scheduleResubscribe(eventType), 30000)
+      }
+    }, delay)
+  }
+
+  /**
+   * Clean up stale/revoked subscriptions from previous sessions
+   */
+  private async cleanupStaleSubscriptions(token: string): Promise<void> {
+    if (!this.config) return
+
+    try {
+      const response = await fetch('https://api.twitch.tv/helix/eventsub/subscriptions', {
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Client-Id': this.config.clientId,
+        },
+      })
+
+      if (!response.ok) return
+
+      const data = await response.json()
+      const subs = data.data || []
+
+      for (const sub of subs) {
+        // Delete revoked, failed, or duplicate subscriptions pointing to our callback
+        if (
+          sub.transport?.callback === this.config.webhookCallbackUrl &&
+          (sub.status !== 'enabled' || sub.status === 'webhook_callback_verification_pending')
+        ) {
+          await this.deleteSubscription(sub.id)
+        }
+      }
+    } catch (error) {
+      console.warn('[TwitchEventSub] Could not clean stale subscriptions:', (error as Error).message)
+    }
+  }
+
+  /**
+   * Periodic health check: verify subscriptions are still active
+   */
+  private startHealthCheck(): void {
+    if (this.healthCheckInterval) return
+
+    this.healthCheckInterval = setInterval(async () => {
+      const token = await this.getAccessToken()
+      if (!token || !this.config) return
+
+      try {
+        const response = await fetch('https://api.twitch.tv/helix/eventsub/subscriptions', {
+          headers: {
+            'Authorization': `Bearer ${token}`,
+            'Client-Id': this.config.clientId,
+          },
+        })
+
+        if (!response.ok) return
+
+        const data = await response.json()
+        const subs: { id: string; type: string; status: string; created_at: string }[] = data.data || []
+
+        // Update active subscriptions map
+        this.stats.activeSubscriptions.clear()
+        for (const sub of subs) {
+          if (sub.status === 'enabled') {
+            this.stats.activeSubscriptions.set(sub.id, {
+              id: sub.id,
+              type: sub.type,
+              status: sub.status,
+              createdAt: sub.created_at,
+            })
+          }
+        }
+
+        // Check for missing subscriptions and re-create them
+        const activeTypes = new Set(subs.filter(s => s.status === 'enabled').map(s => s.type))
+        const requiredTypes = Object.values(EVENTSUB_TYPES)
+
+        for (const required of requiredTypes) {
+          if (!activeTypes.has(required)) {
+            console.warn(`[TwitchEventSub] Missing subscription for ${required}, re-subscribing`)
+            this.scheduleResubscribe(required)
+          }
+        }
+
+        this.emit('healthCheck', { activeCount: this.stats.activeSubscriptions.size, total: requiredTypes.length })
+      } catch (error) {
+        this.recordError(`Health check failed: ${(error as Error).message}`)
+      }
+    }, 5 * 60 * 1000) // Every 5 minutes
+  }
+
+  /**
+   * Record an error with timestamp (keep last 50)
+   */
+  private recordError(message: string): void {
+    console.error(`[TwitchEventSub] ${message}`)
+    this.stats.errors.push({ timestamp: Date.now(), message })
+    if (this.stats.errors.length > 50) {
+      this.stats.errors = this.stats.errors.slice(-50)
+    }
+    this.emit('error', message)
+  }
+
+  // ============================================================================
   // CLEANUP
   // ============================================================================
 
@@ -646,7 +899,12 @@ export class TwitchEventSub extends EventEmitter {
       clearInterval(this.cleanupInterval)
       this.cleanupInterval = null
     }
+    if (this.healthCheckInterval) {
+      clearInterval(this.healthCheckInterval)
+      this.healthCheckInterval = null
+    }
     this.processedMessages.clear()
+    this.stats.activeSubscriptions.clear()
   }
 }
 

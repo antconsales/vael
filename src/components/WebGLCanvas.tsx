@@ -21,8 +21,10 @@ import { AnimaSnapshot, WorldBounds } from '@/hooks/useVael'
 // CONSTANTS
 // ============================================================================
 
-const WORLD_WIDTH = 80
-const WORLD_HEIGHT = 60
+import { WORLD } from '@/lib/engine/constants'
+
+const WORLD_WIDTH = WORLD.WIDTH
+const WORLD_HEIGHT = WORLD.HEIGHT
 const LERP_SPEED = 0.12
 
 // ============================================================================
@@ -48,6 +50,8 @@ interface WebGLCanvasProps {
   cycle: 'dawn' | 'day' | 'dusk' | 'night'
   width: number
   height: number
+  /** Called when WebGL initialization fails, so parent can fallback to Canvas 2D */
+  onError?: () => void
 }
 
 const DEFAULT_BOUNDS: WorldBounds = {
@@ -74,6 +78,7 @@ export default function WebGLCanvas({
   cycle,
   width,
   height,
+  onError,
 }: WebGLCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const rendererRef = useRef<WebGLRenderer | null>(null)
@@ -105,7 +110,7 @@ export default function WebGLCanvas({
       rendererRef.current = renderer
     } catch (error) {
       console.error('WebGL initialization failed:', error)
-      // Fallback will be handled by parent component
+      onError?.()
     }
 
     return () => {

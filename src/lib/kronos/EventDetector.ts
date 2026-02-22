@@ -5,9 +5,10 @@
  * Each event is scored by importance to determine what Kronos should focus on.
  */
 
-import { World, Anima, WorldEvent, AnimaId, BiomeType, AppendageType } from '../types'
+import { World, Anima, WorldEvent, AnimaId, BiomeType, AppendageType, ZoneType } from '../types'
 import { KronosEvent, KronosEventType, WorldMemory } from './types'
 import { APPENDAGES, EVOLUTION } from '../engine/constants'
+import { getZoneAt } from '../engine/utils'
 
 // ============================================================================
 // IMPORTANCE WEIGHTS
@@ -50,6 +51,68 @@ const IMPORTANCE_WEIGHTS: Record<KronosEventType, number> = {
 }
 
 // ============================================================================
+// MIGRATION DETECTION
+// ============================================================================
+
+const MIGRATION = {
+  MAX_HISTORY: 20,
+  SAMPLE_INTERVAL: 10,
+  MIN_SAMPLES: 5,
+  MIN_GROUP: 3,
+  DIR_TOLERANCE: Math.PI / 4,
+  MIN_DISPLACEMENT: 15,
+  CLUSTER_RADIUS: 30,
+  COOLDOWN: 300,
+  MAX_TRACKED: 500,
+}
+
+interface PositionSample {
+  x: number
+  y: number
+  tick: number
+  zone: ZoneType
+  biome: BiomeType
+}
+
+interface AnimaTrack {
+  samples: PositionSample[]
+  writeIdx: number
+  count: number
+}
+
+interface MoverInfo {
+  animaId: AnimaId
+  x: number
+  y: number
+  angle: number
+  displacement: number
+  originZone: ZoneType
+  originBiome: BiomeType
+  currentZone: ZoneType
+  currentBiome: BiomeType
+  crossedZone: boolean
+  crossedBiome: boolean
+}
+
+function normalizeAngle(a: number): number {
+  while (a > Math.PI) a -= 2 * Math.PI
+  while (a < -Math.PI) a += 2 * Math.PI
+  return a
+}
+
+function majorityVote<T>(values: T[]): T {
+  const counts = new Map<T, number>()
+  let best = values[0]
+  let bestN = 0
+  for (const v of values) {
+    const c = (counts.get(v) || 0) + 1
+    counts.set(v, c)
+    if (c > bestN) { bestN = c; best = v }
+  }
+  return best
+}
+
+// ============================================================================
 // EVENT DETECTOR CLASS
 // ============================================================================
 
@@ -58,6 +121,11 @@ export class EventDetector {
   private previousState: World | null = null
   private detectedEvents: KronosEvent[] = []
   private eventIdCounter = 0
+
+  // Migration tracking state
+  private positionHistory: Map<AnimaId, AnimaTrack> = new Map()
+  private lastSampleTick = 0
+  private migrationCooldowns: Map<string, number> = new Map()
 
   constructor(memory: WorldMemory) {
     this.memory = memory
@@ -450,8 +518,194 @@ export class EventDetector {
   }
 
   private detectMigrations(world: World): KronosEvent[] {
-    // TODO: Implement migration detection by tracking movement patterns
-    return []
+    const tick = world.time.tick
+
+    // Sample positions periodically
+    if (tick - this.lastSampleTick >= MIGRATION.SAMPLE_INTERVAL) {
+      this.lastSampleTick = tick
+      this.samplePositions(world)
+    }
+
+    // Prune dead animae and expired cooldowns
+    this.pruneDeadTracks(world)
+    this.expireCooldowns(tick)
+
+    // Compute movement vectors for all tracked animae
+    const movers = this.computeMovers()
+    if (movers.length < MIGRATION.MIN_GROUP) return []
+
+    // Cluster movers by proximity + direction
+    const groups = this.clusterMigrants(movers)
+
+    // Emit events for qualifying groups
+    return this.emitMigrationEvents(groups, world, tick)
+  }
+
+  private samplePositions(world: World): void {
+    const tick = world.time.tick
+    for (const anima of world.animae) {
+      if (anima.transcendedAtTick !== null) continue
+      if (this.positionHistory.size >= MIGRATION.MAX_TRACKED && !this.positionHistory.has(anima.id)) continue
+
+      let track = this.positionHistory.get(anima.id)
+      if (!track) {
+        track = { samples: new Array(MIGRATION.MAX_HISTORY), writeIdx: 0, count: 0 }
+        this.positionHistory.set(anima.id, track)
+      }
+
+      track.samples[track.writeIdx] = {
+        x: anima.position.x,
+        y: anima.position.y,
+        tick,
+        zone: getZoneAt({ x: anima.position.x, y: anima.position.y }),
+        biome: anima.currentBiome,
+      }
+      track.writeIdx = (track.writeIdx + 1) % MIGRATION.MAX_HISTORY
+      track.count = Math.min(track.count + 1, MIGRATION.MAX_HISTORY)
+    }
+  }
+
+  private pruneDeadTracks(world: World): void {
+    const alive = new Set(world.animae.filter(a => a.transcendedAtTick === null).map(a => a.id))
+    for (const id of this.positionHistory.keys()) {
+      if (!alive.has(id)) this.positionHistory.delete(id)
+    }
+  }
+
+  private expireCooldowns(tick: number): void {
+    for (const [key, expiry] of this.migrationCooldowns) {
+      if (tick > expiry) this.migrationCooldowns.delete(key)
+    }
+  }
+
+  private computeMovers(): MoverInfo[] {
+    const movers: MoverInfo[] = []
+
+    for (const [animaId, track] of this.positionHistory) {
+      if (track.count < MIGRATION.MIN_SAMPLES) continue
+
+      // Oldest and newest samples from circular buffer
+      const oldestIdx = track.count < MIGRATION.MAX_HISTORY ? 0 : track.writeIdx
+      const newestIdx = (track.writeIdx - 1 + MIGRATION.MAX_HISTORY) % MIGRATION.MAX_HISTORY
+      const oldest = track.samples[oldestIdx]
+      const newest = track.samples[newestIdx]
+
+      const dx = newest.x - oldest.x
+      const dy = newest.y - oldest.y
+      const displacement = Math.sqrt(dx * dx + dy * dy)
+
+      if (displacement < MIGRATION.MIN_DISPLACEMENT) continue
+
+      movers.push({
+        animaId,
+        x: newest.x,
+        y: newest.y,
+        angle: Math.atan2(dy, dx),
+        displacement,
+        originZone: oldest.zone,
+        originBiome: oldest.biome,
+        currentZone: newest.zone,
+        currentBiome: newest.biome,
+        crossedZone: oldest.zone !== newest.zone,
+        crossedBiome: oldest.biome !== newest.biome,
+      })
+    }
+
+    return movers
+  }
+
+  private clusterMigrants(movers: MoverInfo[]): MoverInfo[][] {
+    const visited = new Set<number>()
+    const groups: MoverInfo[][] = []
+
+    for (let i = 0; i < movers.length; i++) {
+      if (visited.has(i)) continue
+      visited.add(i)
+
+      const cluster = [movers[i]]
+
+      for (let j = i + 1; j < movers.length; j++) {
+        if (visited.has(j)) continue
+
+        // Check proximity to any member in cluster
+        const inRange = cluster.some(m => {
+          const dx = m.x - movers[j].x
+          const dy = m.y - movers[j].y
+          return Math.sqrt(dx * dx + dy * dy) <= MIGRATION.CLUSTER_RADIUS
+        })
+        if (!inRange) continue
+
+        // Check direction similarity
+        const angleDiff = Math.abs(normalizeAngle(movers[i].angle - movers[j].angle))
+        if (angleDiff > MIGRATION.DIR_TOLERANCE) continue
+
+        visited.add(j)
+        cluster.push(movers[j])
+      }
+
+      if (cluster.length >= MIGRATION.MIN_GROUP) {
+        groups.push(cluster)
+      }
+    }
+
+    return groups
+  }
+
+  private emitMigrationEvents(groups: MoverInfo[][], world: World, tick: number): KronosEvent[] {
+    const events: KronosEvent[] = []
+
+    for (const group of groups) {
+      // Generate a stable cooldown key from sorted member IDs
+      const ids = group.map(m => m.animaId).sort()
+      const cooldownKey = ids.slice(0, 3).join(':')
+      if (this.migrationCooldowns.has(cooldownKey)) continue
+
+      this.migrationCooldowns.set(cooldownKey, tick + MIGRATION.COOLDOWN)
+
+      // Centroid
+      const cx = group.reduce((s, m) => s + m.x, 0) / group.length
+      const cy = group.reduce((s, m) => s + m.y, 0) / group.length
+
+      const originZone = majorityVote(group.map(m => m.originZone))
+      const destZone = majorityVote(group.map(m => m.currentZone))
+      const originBiome = majorityVote(group.map(m => m.originBiome))
+      const destBiome = majorityVote(group.map(m => m.currentBiome))
+      const crossedZone = group.some(m => m.crossedZone)
+      const crossedBiome = group.some(m => m.crossedBiome)
+      const avgDisplacement = group.reduce((s, m) => s + m.displacement, 0) / group.length
+
+      // Dynamic importance scoring
+      let importance = 35
+      if (crossedZone) importance += 15
+      if (crossedBiome) importance += 10
+      importance += Math.min(20, (group.length - MIGRATION.MIN_GROUP) * 5)
+      importance += Math.min(10, (avgDisplacement - MIGRATION.MIN_DISPLACEMENT) * 0.3)
+      importance = Math.min(100, importance)
+
+      events.push({
+        id: this.generateEventId(),
+        type: 'migration',
+        tick,
+        timestamp: Date.now(),
+        importance,
+        location: { x: cx, y: cy },
+        subjects: ids,
+        data: {
+          groupSize: group.length,
+          originZone,
+          destinationZone: destZone,
+          originBiome,
+          destinationBiome: destBiome,
+          crossedZone,
+          crossedBiome,
+          averageDisplacement: Math.round(avgDisplacement),
+        },
+        narrated: false,
+        shown: false,
+      })
+    }
+
+    return events
   }
 
   private detectMilestones(world: World): KronosEvent[] {

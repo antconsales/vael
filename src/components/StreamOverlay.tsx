@@ -8,9 +8,10 @@
  * - Eventi mondo in basso a sinistra
  * - Donazioni/boost in alto a destra
  * - Chat commands feedback in basso a destra
+ * - Camera info: shot type, backend, protagonist (Phase 4)
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { SimulationStats } from '@/hooks/useVael'
 
 // ============================================================================
@@ -45,6 +46,14 @@ interface WorldEvent {
   animaName?: string
 }
 
+/** Camera shot info for stream display */
+interface CameraInfo {
+  shotType: string
+  reason: string
+  backend: string
+  protagonistName?: string
+}
+
 interface StreamOverlayProps {
   stats: SimulationStats
   worldEvents: WorldEvent[]
@@ -53,6 +62,29 @@ interface StreamOverlayProps {
   totalBoost: number
   isConnected: boolean
   animaeCount: number
+  /** Current camera shot info for stream display */
+  cameraInfo?: CameraInfo
+}
+
+// ============================================================================
+// SHOT TYPE DISPLAY
+// ============================================================================
+
+const SHOT_DISPLAY: Record<string, { icon: string; label: string }> = {
+  panoramic: { icon: '🌅', label: 'PANORAMIC' },
+  aerial: { icon: '🦅', label: 'AERIAL' },
+  tracking: { icon: '🎯', label: 'TRACKING' },
+  group: { icon: '👥', label: 'GROUP' },
+  close_up: { icon: '🔍', label: 'CLOSE-UP' },
+  wander: { icon: '🌀', label: 'WANDER' },
+  sweeping: { icon: '🎬', label: 'SWEEPING' },
+}
+
+const BACKEND_LABELS: Record<string, { label: string; color: string }> = {
+  ollama: { label: 'FG', color: 'text-emerald-400' },
+  functiongemma: { label: 'FG', color: 'text-emerald-400' },
+  gemini: { label: 'GEM', color: 'text-blue-400' },
+  smart: { label: 'AI', color: 'text-white/50' },
 }
 
 // ============================================================================
@@ -107,8 +139,14 @@ export default function StreamOverlay({
   totalBoost,
   isConnected,
   animaeCount,
+  cameraInfo,
 }: StreamOverlayProps) {
   const [currentTime, setCurrentTime] = useState('')
+
+  // Track protagonist name transitions
+  const [displayedProtagonist, setDisplayedProtagonist] = useState<string | null>(null)
+  const [protagonistVisible, setProtagonistVisible] = useState(false)
+  const protagonistTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // Update clock
   useEffect(() => {
@@ -125,6 +163,25 @@ export default function StreamOverlay({
     return () => clearInterval(interval)
   }, [])
 
+  // Protagonist name fade transition
+  useEffect(() => {
+    const newName = cameraInfo?.protagonistName ?? null
+
+    if (newName !== displayedProtagonist) {
+      // Fade out current name
+      setProtagonistVisible(false)
+
+      if (protagonistTimeoutRef.current) clearTimeout(protagonistTimeoutRef.current)
+      protagonistTimeoutRef.current = setTimeout(() => {
+        setDisplayedProtagonist(newName)
+        if (newName) {
+          // Small delay then fade in
+          setTimeout(() => setProtagonistVisible(true), 50)
+        }
+      }, 400) // Wait for fade-out to complete
+    }
+  }, [cameraInfo?.protagonistName]) // eslint-disable-line react-hooks/exhaustive-deps
+
   // Recent events (last 5)
   const recentEvents = worldEvents.slice(0, 5)
 
@@ -134,13 +191,16 @@ export default function StreamOverlay({
   // Command messages (filtered)
   const commandResults = chatMessages.filter(m => m.isCommand && m.commandResult).slice(0, 3)
 
+  const shotDisplay = cameraInfo ? SHOT_DISPLAY[cameraInfo.shotType] : null
+  const backendDisplay = cameraInfo ? BACKEND_LABELS[cameraInfo.backend] || BACKEND_LABELS.smart : null
+
   return (
     <div className="absolute inset-0 pointer-events-none">
       {/* ================================================================
-          TOP LEFT - Stats Panel
+          TOP LEFT - Stats Panel (glass-morphism)
           ================================================================ */}
       <div className="absolute top-6 left-6">
-        <div className="bg-black/60 backdrop-blur-sm rounded-lg px-4 py-3 border border-white/10">
+        <div className="bg-black/40 backdrop-blur-xl rounded-lg px-4 py-3 border border-white/[0.08] shadow-[0_8px_32px_rgba(0,0,0,0.4)]">
           {/* Title */}
           <div className="flex items-center gap-2 mb-3">
             <span className="text-2xl font-bold text-white tracking-wider">VAEL</span>
@@ -195,10 +255,10 @@ export default function StreamOverlay({
       )}
 
       {/* ================================================================
-          BOTTOM LEFT - World Events Feed
+          BOTTOM LEFT - World Events Feed (glass-morphism)
           ================================================================ */}
       <div className="absolute bottom-6 left-6 max-w-md">
-        <div className="bg-black/50 backdrop-blur-sm rounded-lg px-4 py-3 border border-white/10">
+        <div className="bg-black/40 backdrop-blur-xl rounded-lg px-4 py-3 border border-white/[0.08] shadow-[0_8px_32px_rgba(0,0,0,0.4)]">
           <div className="text-xs text-white/40 mb-2 uppercase tracking-wider">
             Eventi Mondo
           </div>
@@ -225,11 +285,47 @@ export default function StreamOverlay({
       </div>
 
       {/* ================================================================
-          BOTTOM RIGHT - Chat Command Results
+          BOTTOM RIGHT - Camera Info + Chat Commands
           ================================================================ */}
-      {commandResults.length > 0 && (
-        <div className="absolute bottom-6 right-6 max-w-sm">
-          <div className="bg-black/50 backdrop-blur-sm rounded-lg px-4 py-3 border border-white/10">
+      <div className="absolute bottom-6 right-6 max-w-sm space-y-2">
+        {/* Camera shot info */}
+        {cameraInfo && shotDisplay && (
+          <div className="bg-black/40 backdrop-blur-xl rounded-lg px-4 py-2.5 border border-white/[0.08] shadow-[0_8px_32px_rgba(0,0,0,0.4)]">
+            <div className="flex items-center justify-between mb-1">
+              <div className="flex items-center gap-2">
+                <span className="text-base">{shotDisplay.icon}</span>
+                <span className="text-xs font-medium text-white/90 uppercase tracking-wider">
+                  {shotDisplay.label}
+                </span>
+              </div>
+              {backendDisplay && (
+                <span className={`text-[10px] font-mono ${backendDisplay.color}`}>
+                  {backendDisplay.label}
+                </span>
+              )}
+            </div>
+            <p className="text-[10px] text-white/40 leading-tight line-clamp-1">
+              {cameraInfo.reason}
+            </p>
+            {/* Protagonist name with fade transition */}
+            {displayedProtagonist && (
+              <div
+                className={`mt-1 pt-1 border-t border-white/5 transition-opacity duration-350 ${
+                  protagonistVisible ? 'opacity-100' : 'opacity-0'
+                }`}
+              >
+                <span className="text-[10px] text-white/30 mr-1.5">Segue</span>
+                <span className="text-xs text-white/70 font-medium">
+                  {displayedProtagonist}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Chat Command Results */}
+        {commandResults.length > 0 && (
+          <div className="bg-black/40 backdrop-blur-xl rounded-lg px-4 py-3 border border-white/[0.08] shadow-[0_8px_32px_rgba(0,0,0,0.4)]">
             <div className="text-xs text-white/40 mb-2 uppercase tracking-wider">
               Comandi Chat
             </div>
@@ -251,8 +347,8 @@ export default function StreamOverlay({
               ))}
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
       {/* ================================================================
           BOTTOM CENTER - Time & Watermark
@@ -300,7 +396,7 @@ function BoostAlert({ boost, delay }: { boost: BoostEvent; delay: number }) {
 
   return (
     <div
-      className="bg-gradient-to-r from-orange-500/20 to-yellow-500/20 backdrop-blur-sm rounded-lg px-4 py-3 border border-orange-400/30 animate-pulse"
+      className="bg-gradient-to-r from-orange-500/20 to-yellow-500/20 backdrop-blur-xl rounded-lg px-4 py-3 border border-orange-400/30"
       style={{
         animation: 'slideIn 0.3s ease-out, fadeOut 0.5s ease-out 9.5s forwards',
       }}
@@ -314,7 +410,7 @@ function BoostAlert({ boost, delay }: { boost: BoostEvent; delay: number }) {
           </div>
           {boost.message && (
             <div className="text-white/70 text-xs mt-1 italic">
-              "{boost.message}"
+              &quot;{boost.message}&quot;
             </div>
           )}
         </div>

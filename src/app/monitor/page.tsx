@@ -29,6 +29,32 @@ interface HistoricalMetric {
   value: number
 }
 
+interface FunctionGemmaStatus {
+  online: boolean
+  modelName: string | null
+  modelSize: string | null
+  latencyMs: number
+  error: string | null
+}
+
+interface StreamHealthData {
+  state: string
+  uptime: number
+  fps: number
+  targetFps: number
+  bitrate: number
+  droppedFrames: number
+  framesEncoded: number
+  encoderFps: number
+  reconnectCount: number
+  hlsEnabled: boolean
+  hlsVariants: number
+  hlsSegments: number
+  adaptiveQuality: boolean
+  currentBitrate: number
+  viewerCount: number | null
+}
+
 export default function MonitorPage() {
   const [health, setHealth] = useState<HealthData | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -41,6 +67,104 @@ export default function MonitorPage() {
   const [fpsHistory, setFpsHistory] = useState<HistoricalMetric[]>([])
   const [tickAgeHistory, setTickAgeHistory] = useState<HistoricalMetric[]>([])
 
+  // FunctionGemma / Ollama status
+  const [fgStatus, setFgStatus] = useState<FunctionGemmaStatus>({
+    online: false, modelName: null, modelSize: null, latencyMs: 0, error: null,
+  })
+  const [fgLatencyHistory, setFgLatencyHistory] = useState<HistoricalMetric[]>([])
+
+  // Stream health
+  const [streamHealth, setStreamHealth] = useState<StreamHealthData | null>(null)
+  const [bitrateHistory, setBitrateHistory] = useState<HistoricalMetric[]>([])
+  const [droppedHistory, setDroppedHistory] = useState<HistoricalMetric[]>([])
+  const [encoderFpsHistory, setEncoderFpsHistory] = useState<HistoricalMetric[]>([])
+
+  // Memory stability tracking
+  const [heapWatermark, setHeapWatermark] = useState(0)
+  const [leakAlert, setLeakAlert] = useState<string | null>(null)
+  const [pruningStats, setPruningStats] = useState<{
+    totalPruningRuns: number
+    memoriesPruned: number
+    eventsPruned: number
+    relationshipsPruned: number
+    databaseVacuums: number
+    eventLogEntriesDeleted: number
+  } | null>(null)
+  const [worldMemoryMB, setWorldMemoryMB] = useState(0)
+  const [rssHistory, setRssHistory] = useState<HistoricalMetric[]>([])
+
+  const ollamaUrl = process.env.NEXT_PUBLIC_FUNCTIONGEMMA_URL || 'http://localhost:11434'
+
+  const fetchFunctionGemmaStatus = async () => {
+    const start = performance.now()
+    try {
+      const res = await fetch(`${ollamaUrl}/api/tags`, { signal: AbortSignal.timeout(3000) })
+      const latency = Math.round(performance.now() - start)
+      if (!res.ok) {
+        setFgStatus({ online: false, modelName: null, modelSize: null, latencyMs: latency, error: `HTTP ${res.status}` })
+        return
+      }
+      const data = await res.json()
+      const models = data.models || []
+      const fgModel = models.find((m: { name: string }) =>
+        m.name.includes('functiongemma') || m.name.includes('gemma')
+      ) || models[0]
+
+      setFgStatus({
+        online: true,
+        modelName: fgModel?.name || null,
+        modelSize: fgModel?.size ? `${(fgModel.size / 1e9).toFixed(1)}GB` : null,
+        latencyMs: latency,
+        error: null,
+      })
+      setFgLatencyHistory(prev => [...prev.slice(-59), { timestamp: Date.now(), value: latency }])
+    } catch {
+      setFgStatus(prev => ({
+        ...prev,
+        online: false,
+        latencyMs: 0,
+        error: 'Connection refused',
+      }))
+    }
+  }
+
+  const fetchStreamHealth = async () => {
+    try {
+      const res = await fetch('/api/health')
+      if (!res.ok) return
+      const data = await res.json()
+
+      const stream = data.components?.stream
+      if (!stream?.metrics) return
+
+      const now = Date.now()
+      const healthData: StreamHealthData = {
+        state: stream.status || 'stopped',
+        uptime: stream.metrics.uptime || 0,
+        fps: stream.metrics.fps || 0,
+        targetFps: stream.metrics.targetFps || 30,
+        bitrate: stream.metrics.bitrate || 0,
+        droppedFrames: stream.metrics.droppedFrames || 0,
+        framesEncoded: stream.metrics.framesEncoded || 0,
+        encoderFps: stream.metrics.encoderFps || 0,
+        reconnectCount: stream.metrics.reconnectCount || 0,
+        hlsEnabled: stream.metrics.hlsEnabled || false,
+        hlsVariants: stream.metrics.hlsVariantCount || 0,
+        hlsSegments: stream.metrics.hlsSegmentsWritten || 0,
+        adaptiveQuality: stream.metrics.adaptiveQuality || false,
+        currentBitrate: stream.metrics.currentBitrate || stream.metrics.bitrate || 0,
+        viewerCount: stream.metrics.viewerCount ?? null,
+      }
+
+      setStreamHealth(healthData)
+      setBitrateHistory(prev => [...prev.slice(-59), { timestamp: now, value: healthData.bitrate }])
+      setDroppedHistory(prev => [...prev.slice(-59), { timestamp: now, value: healthData.droppedFrames }])
+      setEncoderFpsHistory(prev => [...prev.slice(-59), { timestamp: now, value: healthData.encoderFps }])
+    } catch {
+      // Stream health is optional, don't error
+    }
+  }
+
   const fetchHealth = async () => {
     try {
       const res = await fetch('/api/health')
@@ -51,13 +175,6 @@ export default function MonitorPage() {
 
       // Update historical data
       const now = Date.now()
-
-      if (data.components.memory?.metrics?.heapUsedMb) {
-        setMemoryHistory(prev => [...prev.slice(-59), {
-          timestamp: now,
-          value: data.components.memory.metrics.heapUsedMb as number
-        }])
-      }
 
       if (data.components.simulation?.metrics?.population) {
         setPopulationHistory(prev => [...prev.slice(-59), {
@@ -80,6 +197,60 @@ export default function MonitorPage() {
         }])
       }
 
+      // RSS memory tracking
+      if (data.components.memory?.metrics?.rssMb) {
+        setRssHistory(prev => [...prev.slice(-59), {
+          timestamp: now,
+          value: data.components.memory.metrics.rssMb as number
+        }])
+      }
+
+      // Memory watermark (high-water mark)
+      const currentHeap = data.components.memory?.metrics?.heapUsedMb as number || 0
+      setHeapWatermark(prev => Math.max(prev, currentHeap))
+
+      // World memory estimate
+      if (data.components.simulation?.metrics?.worldMemoryMB) {
+        setWorldMemoryMB(data.components.simulation.metrics.worldMemoryMB as number)
+      }
+
+      // Pruning stats
+      if (data.components.pruning?.metrics) {
+        const pm = data.components.pruning.metrics
+        setPruningStats({
+          totalPruningRuns: pm.totalPruningRuns as number || 0,
+          memoriesPruned: pm.memoriesPruned as number || 0,
+          eventsPruned: pm.eventsPruned as number || 0,
+          relationshipsPruned: pm.relationshipsPruned as number || 0,
+          databaseVacuums: pm.databaseVacuums as number || 0,
+          eventLogEntriesDeleted: pm.eventLogEntriesDeleted as number || 0,
+        })
+      }
+
+      // Leak detection: simple linear regression on last 30 heap samples
+      // If slope > 0.5 MB/sample consistently, flag a potential leak
+      setMemoryHistory(prevHistory => {
+        const updated = [...prevHistory.slice(-59), { timestamp: now, value: currentHeap }]
+        if (updated.length >= 20) {
+          const recent = updated.slice(-20)
+          const n = recent.length
+          const sumX = recent.reduce((a, _, i) => a + i, 0)
+          const sumY = recent.reduce((a, p) => a + p.value, 0)
+          const sumXY = recent.reduce((a, p, i) => a + i * p.value, 0)
+          const sumX2 = recent.reduce((a, _, i) => a + i * i, 0)
+          const slope = (n * sumXY - sumX * sumY) / (n * sumX2 - sumX * sumX)
+
+          if (slope > 0.5) {
+            setLeakAlert(`Heap growing ~${slope.toFixed(2)} MB/sample — potential memory leak`)
+          } else if (slope > 0.2) {
+            setLeakAlert(`Heap trend: +${slope.toFixed(2)} MB/sample — monitor closely`)
+          } else {
+            setLeakAlert(null)
+          }
+        }
+        return updated
+      })
+
     } catch (err) {
       setError((err as Error).message)
     }
@@ -87,8 +258,14 @@ export default function MonitorPage() {
 
   useEffect(() => {
     fetchHealth()
+    fetchFunctionGemmaStatus()
+    fetchStreamHealth()
     if (autoRefresh) {
-      const interval = setInterval(fetchHealth, refreshInterval)
+      const interval = setInterval(() => {
+        fetchHealth()
+        fetchFunctionGemmaStatus()
+        fetchStreamHealth()
+      }, refreshInterval)
       return () => clearInterval(interval)
     }
   }, [autoRefresh, refreshInterval])
@@ -317,6 +494,269 @@ export default function MonitorPage() {
               )}
             </div>
           ))}
+        </div>
+
+        {/* FunctionGemma Camera Director Stats */}
+        <div className="mt-8">
+          <h2 className="text-xl font-bold mb-4">FunctionGemma Camera Director</h2>
+          <div className={`rounded-xl p-6 border ${
+            fgStatus.online
+              ? 'bg-green-500/10 border-green-500/30'
+              : 'bg-gray-500/10 border-gray-500/30'
+          }`}>
+            <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center gap-3">
+                <span className={`h-3 w-3 rounded-full ${
+                  fgStatus.online ? 'bg-green-500 animate-pulse' : 'bg-gray-500'
+                }`} />
+                <span className="text-lg font-semibold">
+                  Ollama {fgStatus.online ? 'Online' : 'Offline'}
+                </span>
+              </div>
+              <span className="text-sm text-gray-400 font-mono">{ollamaUrl}</span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+              <div className="bg-black/30 rounded-lg p-3">
+                <div className="text-xs text-gray-400 mb-1">Model</div>
+                <div className="text-white font-mono text-sm truncate">
+                  {fgStatus.modelName || 'N/A'}
+                </div>
+                {fgStatus.modelSize && (
+                  <div className="text-xs text-gray-500 mt-1">{fgStatus.modelSize}</div>
+                )}
+              </div>
+              <div className="bg-black/30 rounded-lg p-3">
+                <div className="text-xs text-gray-400 mb-1">Latency</div>
+                <div className={`font-mono text-xl ${
+                  fgStatus.latencyMs < 100 ? 'text-green-400' :
+                  fgStatus.latencyMs < 500 ? 'text-yellow-400' : 'text-red-400'
+                }`}>
+                  {fgStatus.online ? `${fgStatus.latencyMs}ms` : '—'}
+                </div>
+                {renderSparkline(fgLatencyHistory, 'rgb(6, 182, 212)')}
+              </div>
+              <div className="bg-black/30 rounded-lg p-3">
+                <div className="text-xs text-gray-400 mb-1">Status</div>
+                <div className="text-white text-sm">
+                  {fgStatus.error || (fgStatus.online ? 'Ready' : 'Disconnected')}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Stream Health Dashboard */}
+        <div className="mt-8">
+          <h2 className="text-xl font-bold mb-4">Stream Health</h2>
+          {streamHealth ? (
+            <div className={`rounded-xl p-6 border ${
+              streamHealth.state === 'running'
+                ? 'bg-green-500/10 border-green-500/30'
+                : streamHealth.state === 'error' || streamHealth.state === 'reconnecting'
+                ? 'bg-red-500/10 border-red-500/30'
+                : 'bg-gray-500/10 border-gray-500/30'
+            }`}>
+              {/* Status bar */}
+              <div className="flex items-center justify-between mb-4">
+                <div className="flex items-center gap-3">
+                  <span className={`h-3 w-3 rounded-full ${
+                    streamHealth.state === 'running' ? 'bg-green-500 animate-pulse' :
+                    streamHealth.state === 'reconnecting' ? 'bg-yellow-500 animate-pulse' :
+                    streamHealth.state === 'error' ? 'bg-red-500' : 'bg-gray-500'
+                  }`} />
+                  <span className="text-lg font-semibold capitalize">{streamHealth.state}</span>
+                  {streamHealth.reconnectCount > 0 && (
+                    <span className="text-xs text-yellow-400 bg-yellow-500/10 px-2 py-0.5 rounded">
+                      {streamHealth.reconnectCount} reconnect{streamHealth.reconnectCount !== 1 ? 's' : ''}
+                    </span>
+                  )}
+                </div>
+                <span className="text-sm text-gray-400 font-mono">
+                  {streamHealth.uptime > 0 ? formatUptime(streamHealth.uptime) : 'Offline'}
+                </span>
+              </div>
+
+              {/* Key metrics row */}
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
+                <div className="bg-black/30 rounded-lg p-3">
+                  <div className="text-xs text-gray-400 mb-1">FPS</div>
+                  <div className={`font-mono text-xl ${
+                    streamHealth.fps >= streamHealth.targetFps * 0.9 ? 'text-green-400' :
+                    streamHealth.fps >= streamHealth.targetFps * 0.7 ? 'text-yellow-400' : 'text-red-400'
+                  }`}>
+                    {streamHealth.fps > 0 ? streamHealth.fps.toFixed(1) : '—'}
+                  </div>
+                  <div className="text-xs text-gray-500">target: {streamHealth.targetFps}</div>
+                </div>
+
+                <div className="bg-black/30 rounded-lg p-3">
+                  <div className="text-xs text-gray-400 mb-1">Bitrate</div>
+                  <div className="font-mono text-xl text-purple-400">
+                    {streamHealth.bitrate > 0 ? `${streamHealth.bitrate.toFixed(0)}` : '—'}
+                    <span className="text-xs text-gray-500 ml-1">kbps</span>
+                  </div>
+                  {renderSparkline(bitrateHistory, 'rgb(168, 85, 247)')}
+                </div>
+
+                <div className="bg-black/30 rounded-lg p-3">
+                  <div className="text-xs text-gray-400 mb-1">Dropped Frames</div>
+                  <div className={`font-mono text-xl ${
+                    streamHealth.droppedFrames === 0 ? 'text-green-400' :
+                    streamHealth.droppedFrames < 100 ? 'text-yellow-400' : 'text-red-400'
+                  }`}>
+                    {streamHealth.droppedFrames}
+                  </div>
+                  {renderSparkline(droppedHistory, 'rgb(234, 179, 8)')}
+                </div>
+
+                <div className="bg-black/30 rounded-lg p-3">
+                  <div className="text-xs text-gray-400 mb-1">Encoder FPS</div>
+                  <div className="font-mono text-xl text-cyan-400">
+                    {streamHealth.encoderFps > 0 ? streamHealth.encoderFps.toFixed(1) : '—'}
+                  </div>
+                  {renderSparkline(encoderFpsHistory, 'rgb(6, 182, 212)')}
+                </div>
+              </div>
+
+              {/* Secondary info row */}
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                <div className="bg-black/30 rounded px-3 py-2">
+                  <span className="text-gray-400">Frames Encoded</span>
+                  <div className="font-mono text-white mt-0.5">{streamHealth.framesEncoded.toLocaleString()}</div>
+                </div>
+                <div className="bg-black/30 rounded px-3 py-2">
+                  <span className="text-gray-400">Viewers</span>
+                  <div className="font-mono text-white mt-0.5">{streamHealth.viewerCount ?? '—'}</div>
+                </div>
+                <div className="bg-black/30 rounded px-3 py-2">
+                  <span className="text-gray-400">HLS</span>
+                  <div className="font-mono text-white mt-0.5">
+                    {streamHealth.hlsEnabled
+                      ? `${streamHealth.hlsVariants} variants / ${streamHealth.hlsSegments} segs`
+                      : 'Disabled'}
+                  </div>
+                </div>
+                <div className="bg-black/30 rounded px-3 py-2">
+                  <span className="text-gray-400">Auto Quality</span>
+                  <div className={`font-mono mt-0.5 ${streamHealth.adaptiveQuality ? 'text-green-400' : 'text-gray-500'}`}>
+                    {streamHealth.adaptiveQuality ? 'Active' : 'Off'}
+                    {streamHealth.adaptiveQuality && streamHealth.currentBitrate > 0 &&
+                      ` (${streamHealth.currentBitrate}k)`}
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-xl p-6 border bg-gray-500/10 border-gray-500/30 text-center text-gray-400">
+              Stream not active — no health data available
+            </div>
+          )}
+        </div>
+
+        {/* Memory Stability & Leak Detection */}
+        <div className="mt-8">
+          <h2 className="text-xl font-bold mb-4">Memory Stability</h2>
+
+          {/* Leak alert banner */}
+          {leakAlert && (
+            <div className="mb-4 rounded-lg p-3 border bg-red-500/10 border-red-500/30 flex items-center gap-3">
+              <span className="h-2 w-2 rounded-full bg-red-500 animate-pulse" />
+              <span className="text-sm text-red-300">{leakAlert}</span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-4">
+            {/* Heap watermark */}
+            <div className="bg-gray-900 rounded-lg p-4 border border-gray-800">
+              <h3 className="text-sm text-gray-400 mb-2">Heap Watermark</h3>
+              <p className={`text-2xl font-mono mb-1 ${
+                heapWatermark > 700 ? 'text-red-400' :
+                heapWatermark > 500 ? 'text-yellow-400' : 'text-green-400'
+              }`}>
+                {heapWatermark} MB
+              </p>
+              <p className="text-xs text-gray-500">
+                Current: {health.components.memory?.metrics?.heapUsedMb || 0} MB
+              </p>
+            </div>
+
+            {/* RSS Memory */}
+            <div className="bg-gray-900 rounded-lg p-4 border border-gray-800">
+              <h3 className="text-sm text-gray-400 mb-2">RSS Memory</h3>
+              <p className="text-2xl font-mono mb-2">
+                {health.components.memory?.metrics?.rssMb || 0} MB
+              </p>
+              {renderSparkline(rssHistory, 'rgb(249, 115, 22)')}
+            </div>
+
+            {/* World Memory Estimate */}
+            <div className="bg-gray-900 rounded-lg p-4 border border-gray-800">
+              <h3 className="text-sm text-gray-400 mb-2">World Memory</h3>
+              <p className={`text-2xl font-mono ${
+                worldMemoryMB > 100 ? 'text-red-400' :
+                worldMemoryMB > 50 ? 'text-yellow-400' : 'text-green-400'
+              }`}>
+                {worldMemoryMB.toFixed(1)} MB
+              </p>
+              <p className="text-xs text-gray-500">
+                {health.components.simulation?.metrics?.totalAnimae || 0} Animae,{' '}
+                {health.components.simulation?.metrics?.totalMemories || 0} memories
+              </p>
+            </div>
+
+            {/* Pruning Runs */}
+            <div className="bg-gray-900 rounded-lg p-4 border border-gray-800">
+              <h3 className="text-sm text-gray-400 mb-2">Pruning Cycles</h3>
+              <p className="text-2xl font-mono text-purple-400">
+                {pruningStats?.totalPruningRuns ?? 0}
+              </p>
+              <p className="text-xs text-gray-500">
+                {pruningStats?.databaseVacuums ?? 0} DB vacuums
+              </p>
+            </div>
+          </div>
+
+          {/* Pruning stats detail */}
+          {pruningStats && (pruningStats.memoriesPruned > 0 || pruningStats.eventsPruned > 0 || pruningStats.relationshipsPruned > 0) && (
+            <div className="rounded-xl p-4 border bg-purple-500/5 border-purple-500/20">
+              <h3 className="text-sm font-medium text-purple-300 mb-3">Pruning Activity</h3>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                <div className="bg-black/30 rounded px-3 py-2">
+                  <span className="text-gray-400">Memories Pruned</span>
+                  <div className="font-mono text-white mt-0.5">{pruningStats.memoriesPruned.toLocaleString()}</div>
+                </div>
+                <div className="bg-black/30 rounded px-3 py-2">
+                  <span className="text-gray-400">Events Pruned</span>
+                  <div className="font-mono text-white mt-0.5">{pruningStats.eventsPruned.toLocaleString()}</div>
+                </div>
+                <div className="bg-black/30 rounded px-3 py-2">
+                  <span className="text-gray-400">Relationships Pruned</span>
+                  <div className="font-mono text-white mt-0.5">{pruningStats.relationshipsPruned.toLocaleString()}</div>
+                </div>
+                <div className="bg-black/30 rounded px-3 py-2">
+                  <span className="text-gray-400">Event Log Deleted</span>
+                  <div className="font-mono text-white mt-0.5">{pruningStats.eventLogEntriesDeleted.toLocaleString()}</div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Memory thresholds reference */}
+          <div className="mt-4 rounded-lg p-3 bg-gray-900/50 border border-gray-800">
+            <h3 className="text-xs font-medium text-gray-400 mb-2">Memory Thresholds</h3>
+            <div className="flex flex-wrap gap-3 text-xs">
+              <span className="text-green-400">Normal: &lt;500 MB</span>
+              <span className="text-gray-600">|</span>
+              <span className="text-yellow-400">Degraded: 500-700 MB</span>
+              <span className="text-gray-600">|</span>
+              <span className="text-red-400">Critical: &gt;700 MB</span>
+              <span className="text-gray-600">|</span>
+              <span className="text-gray-400">Pruning: every 1000 ticks</span>
+              <span className="text-gray-600">|</span>
+              <span className="text-gray-400">VACUUM: every 10000 ticks</span>
+            </div>
+          </div>
         </div>
 
         {/* Footer */}

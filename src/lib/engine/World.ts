@@ -101,6 +101,7 @@ import {
 } from './SoundEngine'
 import type { SoundEmission } from '../types'
 import { sensorySystem } from './SensorySystem'
+import { createQBrain } from './QLearning'
 
 // ============================================================================
 // NUOVI SISTEMI EMERGENTI
@@ -2289,6 +2290,24 @@ export function deserializeWorld(json: string): WorldType {
   // Migrazione: aggiungi weather se mancanti
   if (!world.weather) {
     world.weather = []
+  }
+
+  // Migrazione: aggiungi qBrain se mancante (mondi pre-QLearning)
+  for (const anima of world.animae) {
+    if (anima.brain && !anima.brain.qBrain) {
+      anima.brain.qBrain = createQBrain(anima.brain.learningRate)
+    }
+    // Valida Q-table: ripara valori corrotti (NaN, Infinity)
+    if (anima.brain?.qBrain?.qTable) {
+      for (const actionValues of Object.values(anima.brain.qBrain.qTable)) {
+        for (const action of ['move', 'rest', 'explore', 'socialize', 'create', 'flee'] as const) {
+          const val = actionValues[action]
+          if (typeof val !== 'number' || isNaN(val) || !isFinite(val)) {
+            actionValues[action] = 0.5
+          }
+        }
+      }
+    }
   }
 
   return world

@@ -9,7 +9,7 @@
 
 import { useState, useCallback, useEffect, useRef } from 'react'
 import Link from 'next/link'
-import { useVael, AnimaSnapshot } from '@/hooks/useVael'
+import { useVael, useVaelActions, AnimaSnapshot } from '@/hooks/useVael'
 import { useWorldAudioAutoStart } from '@/hooks/useWorldAudio'
 import { WorldState } from '@/lib/audio/WorldAudio'
 import useSemanticZoom from '@/hooks/useSemanticZoom'
@@ -22,9 +22,14 @@ import NeatVizPanel from '@/components/NeatVizPanel'
 // CosmoHUD removed - was causing UI clutter with floating badges
 import { useGeminiNarrator } from '@/hooks/useGeminiNarrator'
 import { useNarratorVoice } from '@/hooks/useNarratorVoice'
+import MuseumPanel from '@/components/MuseumPanel'
+import DeepZoomOverlay from '@/components/DeepZoomOverlay'
+import { useDeepZoom } from '@/hooks/useDeepZoom'
 import { WORLD } from '@/lib/engine/constants'
 import { getUnreadMessages, type DirectMessage } from '@/lib/engine'
 import type { CameraDirectorBackend } from '@/hooks/useSmartCamera'
+import type { CameraDirectorStatus, AnimaContextAction } from '@/components/WorldCanvas'
+import type { CameraShot } from '@/lib/kronos/CameraDirectorAI'
 
 // Icons
 const VolumeOnIcon = () => (
@@ -84,10 +89,18 @@ export default function InteractivePage() {
   const [showSidebar, setShowSidebar] = useState(true)
   const [neatPanelExpanded, setNeatPanelExpanded] = useState(false) // Start collapsed
   const [cameraBackend, setCameraBackend] = useState<CameraDirectorBackend>('functiongemma')
+  const [cameraStatus, setCameraStatus] = useState<CameraDirectorStatus | null>(null)
+  const [cameraHistory, setCameraHistory] = useState<Array<CameraShot & { timestamp: number }>>([])
 
   // Fourth Wall System state
   const [showDirectMessages, setShowDirectMessages] = useState(false)
   const [activeToast, setActiveToast] = useState<DirectMessage | null>(null)
+
+  // Museum of Eras
+  const [showMuseum, setShowMuseum] = useState(false)
+
+  // Deep Zoom
+  const deepZoom = useDeepZoom()
 
   // Track population changes for audio events
   const lastStatsRef = useRef<{ population: number; era: number } | null>(null)
@@ -219,6 +232,10 @@ export default function InteractivePage() {
   )
 
   // Handler per eventi cosmici (aurora, eclipse, etc.) - trigger suoni
+  const handleCameraShot = useCallback((shot: CameraShot) => {
+    setCameraHistory(prev => [{ ...shot, timestamp: Date.now() }, ...prev.slice(0, 9)])
+  }, [])
+
   const handleCosmicEvent = useCallback(
     (eventType: string, durationSec: number) => {
       if (eventType === 'aurora') {
@@ -228,6 +245,83 @@ export default function InteractivePage() {
     },
     [worldAudio]
   )
+
+  // Anima context menu actions (right-click / long-press)
+  const vaelActions = useVaelActions()
+  const handleAnimaContextAction = useCallback(
+    (anima: AnimaSnapshot, action: AnimaContextAction) => {
+      switch (action) {
+        case 'focus':
+          selectAnima(anima)
+          break
+        case 'details':
+          selectAnima(anima)
+          if (!showSidebar) setShowSidebar(true)
+          break
+        case 'gift':
+          vaelActions.giftEnergy(anima.position.x < 40 ? 'grove' : 'nexus', 10)
+          break
+        case 'communicate':
+          selectAnima(anima)
+          if (!showSidebar) setShowSidebar(true)
+          // Switch to interact tab by triggering selection first
+          break
+      }
+    },
+    [selectAnima, showSidebar, vaelActions]
+  )
+
+  // Camera auto-mode pause state
+  const [cameraPaused, setCameraPaused] = useState(false)
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // Ignore when typing in inputs
+      const tag = document.activeElement?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+
+      switch (e.key) {
+        case 'Escape': // ESC: exit deep zoom
+          if (deepZoom.isActive) {
+            deepZoom.exit()
+          }
+          break
+        case ' ': // Space: pause/resume camera auto-mode
+          e.preventDefault()
+          setCameraPaused(prev => !prev)
+          break
+        case '1':
+        case '2':
+        case '3':
+          // 1=Smart, 2=FunctionGemma, 3=Gemini
+          {
+            const backends: CameraDirectorBackend[] = ['smart', 'functiongemma', 'gemini']
+            setCameraBackend(backends[Number(e.key) - 1])
+          }
+          break
+        case 'f':
+        case 'F': // F: toggle fullscreen
+          if (!document.fullscreenElement) {
+            document.documentElement.requestFullscreen?.()
+          } else {
+            document.exitFullscreen?.()
+          }
+          break
+        case 'm':
+        case 'M': // M: toggle mute
+          worldAudio.toggleMute()
+          break
+        case 'Tab': // Tab: toggle sidebar
+          e.preventDefault()
+          setShowSidebar(prev => !prev)
+          break
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [worldAudio, deepZoom])
 
   // Loading state
   if (isLoading && !snapshot) {
@@ -299,6 +393,46 @@ export default function InteractivePage() {
               ))}
             </div>
 
+            {/* FunctionGemma Status Indicator */}
+            {cameraBackend === 'functiongemma' && cameraStatus && (
+              <div
+                className="hidden md:flex items-center gap-1.5 text-xs"
+                title={
+                  cameraStatus.online
+                    ? `FunctionGemma online via ${cameraStatus.backend}${cameraStatus.modelLoaded ? '' : ' (model not loaded)'}` +
+                      `\nLatency: ${cameraStatus.latencyMs}ms` +
+                      `\nAI calls: ${cameraStatus.aiCalls} | Fallback: ${cameraStatus.fallbackCalls}`
+                    : 'FunctionGemma offline — using rule-based fallback'
+                }
+              >
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    cameraStatus.online
+                      ? cameraStatus.modelLoaded
+                        ? 'bg-emerald-400 shadow-[0_0_4px_rgba(52,211,153,0.5)]'
+                        : 'bg-yellow-400 shadow-[0_0_4px_rgba(250,204,21,0.5)]'
+                      : 'bg-white/30'
+                  }`}
+                />
+                <span className={cameraStatus.online ? 'text-white/60' : 'text-white/30'}>
+                  {cameraStatus.online ? 'FG' : 'Fallback'}
+                </span>
+                {cameraStatus.online && cameraStatus.latencyMs > 0 && (
+                  <span className="text-white/30">{cameraStatus.latencyMs}ms</span>
+                )}
+              </div>
+            )}
+
+            {/* Museum of Eras */}
+            <button
+              onClick={() => setShowMuseum(true)}
+              className="hidden md:flex items-center gap-1 px-2 py-1.5 rounded-lg bg-white/5 text-white/40 hover:text-amber-300 hover:bg-amber-500/10 transition-colors text-xs"
+              title="Museum of Eras"
+            >
+              <span>🏛</span>
+              <span>Museo</span>
+            </button>
+
             {/* Fourth Wall - Phase Indicator */}
             <button
               onClick={() => setShowDirectMessages(true)}
@@ -343,12 +477,16 @@ export default function InteractivePage() {
                 cycle={snapshot.time.cycle}
                 selectedAnimaId={selectedAnima?.id || null}
                 onAnimaClick={handleAnimaClick}
+                onAnimaContextAction={handleAnimaContextAction}
                 layerVisibility={layerVisibility}
                 pseudo3DEnabled={true}
                 currentTick={stats?.tick || 0}
                 onCosmicEvent={handleCosmicEvent}
-                smartCameraEnabled={true}
+                smartCameraEnabled={!cameraPaused}
                 cameraBackend={cameraBackend}
+                onCameraStatus={setCameraStatus}
+                onCameraShot={handleCameraShot}
+                onDeepZoomEnter={(animaId) => deepZoom.enter(animaId)}
               />
               {/* Welcome tooltip - inline, non-intrusive */}
               {showWelcome && (
@@ -366,6 +504,21 @@ export default function InteractivePage() {
                   </div>
                 </div>
               )}
+              {/* Deep Zoom Overlay */}
+              {deepZoom.isActive && selectedAnima && (
+                <DeepZoomOverlay
+                  level={deepZoom.level}
+                  levelIndex={deepZoom.levelIndex}
+                  data={deepZoom.data}
+                  progress={deepZoom.progress}
+                  transitioning={deepZoom.transitioning}
+                  animaName={selectedAnima.name}
+                  animaHue={selectedAnima.hue}
+                  onDeeper={deepZoom.goDeeper}
+                  onShallower={deepZoom.goShallower}
+                  onExit={deepZoom.exit}
+                />
+              )}
               <MapLegend
                 activeWeather={snapshot.weather || []}
                 layerVisibility={layerVisibility}
@@ -378,14 +531,20 @@ export default function InteractivePage() {
         {/* Footer */}
         <footer className="border-t border-white/10 px-4 py-2">
           <div className="flex items-center justify-between text-xs text-white/30">
-            <div>
+            <div className="flex items-center gap-3">
               {snapshot && (
-                <>
+                <span>
                   Tick {snapshot.time.tick.toLocaleString()} - {snapshot.animae.length} Animae visibili
-                </>
+                </span>
+              )}
+              {cameraPaused && (
+                <span className="text-amber-400/70">⏸ Camera pausa</span>
               )}
             </div>
             <div className="flex items-center gap-4">
+              <span className="hidden md:inline text-white/20" title="Space:pausa M:mute F:fullscreen Tab:sidebar 1-3:camera">
+                ⌨ Space·M·F·Tab·1-3
+              </span>
               <Link href="/stream" className="hover:text-white/50">
                 Stream
               </Link>
@@ -405,6 +564,7 @@ export default function InteractivePage() {
             selectedAnima={selectedAnima}
             isConnected={isConnected}
             onClose={() => setShowSidebar(false)}
+            cameraHistory={cameraHistory}
           />
 
           {/* NEAT Visualization - mostra quando un'Anima è selezionata */}
@@ -420,6 +580,11 @@ export default function InteractivePage() {
             </div>
           )}
         </div>
+      )}
+
+      {/* Museum of Eras */}
+      {showMuseum && (
+        <MuseumPanel onClose={() => setShowMuseum(false)} />
       )}
 
       {/* Fourth Wall System - Direct Messages Panel */}

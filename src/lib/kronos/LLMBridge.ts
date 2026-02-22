@@ -335,6 +335,110 @@ function describeMemory(memory: { type: string; data: Record<string, unknown> })
 }
 
 // ============================================================================
+// RETRY & CIRCUIT BREAKER UTILITIES
+// ============================================================================
+
+/**
+ * Circuit breaker to prevent hammering a failing service.
+ * Opens after `threshold` failures, re-closes after `resetTimeout` ms.
+ */
+class CircuitBreaker {
+  private failures = 0
+  private lastFailureTime = 0
+  private isOpen = false
+
+  constructor(
+    private threshold: number = 5,
+    private resetTimeout: number = 60000, // 1 minute
+  ) {}
+
+  canAttempt(): boolean {
+    if (!this.isOpen) return true
+    // Check if enough time has passed to try again (half-open)
+    if (Date.now() - this.lastFailureTime > this.resetTimeout) {
+      this.isOpen = false
+      this.failures = 0
+      return true
+    }
+    return false
+  }
+
+  recordSuccess(): void {
+    this.failures = 0
+    this.isOpen = false
+  }
+
+  recordFailure(): void {
+    this.failures++
+    this.lastFailureTime = Date.now()
+    if (this.failures >= this.threshold) {
+      this.isOpen = true
+      console.warn(`[CircuitBreaker] OPEN after ${this.failures} failures, will retry after ${this.resetTimeout}ms`)
+    }
+  }
+
+  getState(): 'closed' | 'open' | 'half-open' {
+    if (!this.isOpen) return 'closed'
+    if (Date.now() - this.lastFailureTime > this.resetTimeout) return 'half-open'
+    return 'open'
+  }
+}
+
+/**
+ * Retry a function with exponential backoff.
+ * Delays: 1s, 4s, 16s (base^attempt * 1000ms)
+ */
+async function withRetry<T>(
+  fn: () => Promise<T>,
+  options: {
+    maxRetries?: number
+    baseDelayMs?: number
+    backoffMultiplier?: number
+    circuitBreaker?: CircuitBreaker
+    label?: string
+  } = {},
+): Promise<T> {
+  const {
+    maxRetries = 3,
+    baseDelayMs = 1000,
+    backoffMultiplier = 4,
+    circuitBreaker,
+    label = 'LLM',
+  } = options
+
+  if (circuitBreaker && !circuitBreaker.canAttempt()) {
+    throw new Error(`[${label}] Circuit breaker is open`)
+  }
+
+  let lastError: Error | null = null
+
+  for (let attempt = 0; attempt < maxRetries; attempt++) {
+    try {
+      const result = await fn()
+      circuitBreaker?.recordSuccess()
+      return result
+    } catch (error) {
+      lastError = error instanceof Error ? error : new Error(String(error))
+
+      // Don't retry on rate limits (429) - let circuit breaker handle it
+      if (lastError.message.includes('429')) {
+        circuitBreaker?.recordFailure()
+        throw lastError
+      }
+
+      if (attempt < maxRetries - 1) {
+        const delay = baseDelayMs * Math.pow(backoffMultiplier, attempt)
+        console.warn(`[${label}] Attempt ${attempt + 1}/${maxRetries} failed, retrying in ${delay}ms:`, lastError.message)
+        await new Promise(resolve => setTimeout(resolve, delay))
+      }
+    }
+  }
+
+  circuitBreaker?.recordFailure()
+  throw lastError!
+}
+
+// ============================================================================
 // STUB IMPLEMENTATION (for testing without real LLM)
 // ============================================================================
 
@@ -468,6 +572,7 @@ export class OllamaLLMBridge implements ILLMBridge {
   readonly provider = 'ollama'
   private baseUrl: string
   private model: string
+  private circuitBreaker = new CircuitBreaker(5, 60000)
 
   constructor(config: { baseUrl?: string; model?: string } = {}) {
     this.baseUrl = config.baseUrl || 'http://localhost:11434'
@@ -475,46 +580,55 @@ export class OllamaLLMBridge implements ILLMBridge {
   }
 
   isReady(): boolean {
-    // In production, verify that Ollama is running
-    return true
+    return this.circuitBreaker.canAttempt()
   }
 
   async generateNarrative(request: LLMNarrativeRequest): Promise<LLMNarrativeResponse> {
     const prompt = this.buildPrompt(request)
 
     try {
-      const response = await fetch(`${this.baseUrl}/api/generate`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: this.model,
-          prompt,
-          stream: false,
-          options: {
-            temperature: 0.8,
-            top_p: 0.9,
-            max_tokens: request.maxLength || 500,
-          },
-        }),
-      })
+      return await withRetry(
+        async () => {
+          const response = await fetch(`${this.baseUrl}/api/generate`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              model: this.model,
+              prompt,
+              stream: false,
+              options: {
+                temperature: 0.8,
+                top_p: 0.9,
+                max_tokens: request.maxLength || 500,
+              },
+            }),
+          })
 
-      if (!response.ok) {
-        throw new Error(`Ollama error: ${response.status}`)
-      }
+          if (!response.ok) {
+            throw new Error(`Ollama error: ${response.status}`)
+          }
 
-      const data = await response.json()
+          const data = await response.json()
 
-      return {
-        success: true,
-        text: data.response || '',
-        metadata: {
-          model: this.model,
-          generatedAt: Date.now(),
+          return {
+            success: true,
+            text: data.response || '',
+            metadata: {
+              model: this.model,
+              generatedAt: Date.now(),
+            },
+          } as LLMNarrativeResponse
         },
-      }
+        {
+          maxRetries: 3,
+          baseDelayMs: 1000,
+          backoffMultiplier: 4,
+          circuitBreaker: this.circuitBreaker,
+          label: 'OllamaLLMBridge',
+        },
+      )
     } catch (error) {
-      console.error('[OllamaLLMBridge] Error:', error)
-      // Fallback to stub
+      console.error('[OllamaLLMBridge] All retries exhausted:', error)
       const stub = new StubLLMBridge()
       return stub.generateNarrative(request)
     }
@@ -619,6 +733,7 @@ export class AnthropicLLMBridge implements ILLMBridge {
   readonly provider = 'anthropic'
   private apiKey: string
   private model: string
+  private circuitBreaker = new CircuitBreaker(5, 60000)
 
   constructor(config: { apiKey: string; model?: string }) {
     this.apiKey = config.apiKey
@@ -626,45 +741,56 @@ export class AnthropicLLMBridge implements ILLMBridge {
   }
 
   isReady(): boolean {
-    return !!this.apiKey
+    return !!this.apiKey && this.circuitBreaker.canAttempt()
   }
 
   async generateNarrative(request: LLMNarrativeRequest): Promise<LLMNarrativeResponse> {
     const prompt = this.buildPrompt(request)
 
     try {
-      const response = await fetch('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': this.apiKey,
-          'anthropic-version': '2023-06-01',
+      return await withRetry(
+        async () => {
+          const response = await fetch('https://api.anthropic.com/v1/messages', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-api-key': this.apiKey,
+              'anthropic-version': '2023-06-01',
+            },
+            body: JSON.stringify({
+              model: this.model,
+              max_tokens: request.maxLength || 500,
+              messages: [{ role: 'user', content: prompt }],
+            }),
+          })
+
+          if (!response.ok) {
+            throw new Error(`Anthropic error: ${response.status}`)
+          }
+
+          const data = await response.json()
+          const text = data.content?.[0]?.text || ''
+
+          return {
+            success: true,
+            text,
+            metadata: {
+              model: this.model,
+              tokensUsed: data.usage?.output_tokens,
+              generatedAt: Date.now(),
+            },
+          } as LLMNarrativeResponse
         },
-        body: JSON.stringify({
-          model: this.model,
-          max_tokens: request.maxLength || 500,
-          messages: [{ role: 'user', content: prompt }],
-        }),
-      })
-
-      if (!response.ok) {
-        throw new Error(`Anthropic error: ${response.status}`)
-      }
-
-      const data = await response.json()
-      const text = data.content?.[0]?.text || ''
-
-      return {
-        success: true,
-        text,
-        metadata: {
-          model: this.model,
-          tokensUsed: data.usage?.output_tokens,
-          generatedAt: Date.now(),
+        {
+          maxRetries: 3,
+          baseDelayMs: 1000,
+          backoffMultiplier: 4,
+          circuitBreaker: this.circuitBreaker,
+          label: 'AnthropicLLMBridge',
         },
-      }
+      )
     } catch (error) {
-      console.error('[AnthropicLLMBridge] Error:', error)
+      console.error('[AnthropicLLMBridge] All retries exhausted:', error)
       const stub = new StubLLMBridge()
       return stub.generateNarrative(request)
     }

@@ -14,11 +14,19 @@
  */
 
 import { useEffect, useRef, useCallback, useState } from 'react'
-import { GeminiLLMBridge, type LLMWorldContext } from '@/lib/kronos/LLMBridge'
+import {
+  GeminiLLMBridge,
+  FunctionGemmaLLMBridge,
+  type ILLMBridge,
+  type LLMWorldContext,
+} from '@/lib/kronos/LLMBridge'
 import { getCosmoUIBridge } from '@/lib/cosmo/CosmoUIBridge'
 
 // Gemini API key (client-side read; prefer server proxy for production)
 const GEMINI_API_KEY = process.env.NEXT_PUBLIC_GEMINI_API_KEY
+
+// LLM provider override: 'functiongemma' for offline, 'gemini' (default) for cloud
+const LLM_PROVIDER = process.env.NEXT_PUBLIC_LLM_PROVIDER || 'gemini'
 
 // Narration interval (in ticks)
 const NARRATION_INTERVAL_TICKS = 150 // ~2 minutes between narrations
@@ -71,7 +79,7 @@ export function useGeminiNarrator(
     onNarration,
   } = config
 
-  const geminiRef = useRef<GeminiLLMBridge | null>(null)
+  const bridgeRef = useRef<ILLMBridge | null>(null)
   const lastNarrationTickRef = useRef(0)
   const lastEraRef = useRef(0)
   const lastPopulationMilestoneRef = useRef(0)
@@ -83,24 +91,41 @@ export function useGeminiNarrator(
     canRequest: boolean
   } | null>(null)
 
-  // Initialize Gemini bridge
+  // Initialize LLM bridge based on provider
   useEffect(() => {
-    if (!enabled || !GEMINI_API_KEY) {
-      console.warn('[GeminiNarrator] Disabilitato: API key Gemini non presente')
+    if (!enabled) return
+
+    if (LLM_PROVIDER === 'functiongemma') {
+      // Offline: FunctionGemma via Ollama — no API key needed
+      bridgeRef.current = new FunctionGemmaLLMBridge({
+        ollamaUrl: process.env.NEXT_PUBLIC_FUNCTIONGEMMA_URL || 'http://localhost:11434',
+        model: process.env.NEXT_PUBLIC_FUNCTIONGEMMA_MODEL || 'functiongemma',
+      })
+      console.log('[Narrator] Using FunctionGemma (offline) for narration routing')
+      // FunctionGemma has no rate limiting — always available
+      setRateLimitStats({ requestsThisMinute: 0, requestsToday: 0, canRequest: true })
       return
     }
 
-    geminiRef.current = new GeminiLLMBridge({
-      apiKey: GEMINI_API_KEY,
-      model: 'gemini-2.0-flash-exp',  // FIX: Updated from deprecated gemini-1.5-flash
-    })
+    // Default: Gemini cloud
+    if (!GEMINI_API_KEY) {
+      console.warn('[Narrator] Disabilitato: API key Gemini non presente')
+      return
+    }
 
-    // Update rate limit stats periodically
+    bridgeRef.current = new GeminiLLMBridge({
+      apiKey: GEMINI_API_KEY,
+      model: 'gemini-2.0-flash-exp',
+    })
+    console.log('[Narrator] Using Gemini (cloud) for narration')
+
+    // Update rate limit stats periodically (Gemini only)
     const interval = setInterval(() => {
-      if (geminiRef.current) {
-        setRateLimitStats(geminiRef.current.getRateLimitStats())
+      const bridge = bridgeRef.current
+      if (bridge && bridge instanceof GeminiLLMBridge) {
+        setRateLimitStats(bridge.getRateLimitStats())
       }
-    }, 30000) // Every 30 seconds
+    }, 30000)
 
     return () => clearInterval(interval)
   }, [enabled])
@@ -139,30 +164,30 @@ export function useGeminiNarrator(
     context: LLMWorldContext,
     eventDescription?: string
   ) => {
-    if (!geminiRef.current || isNarratingRef.current) return
-    if (!geminiRef.current.isReady()) {
-      console.log('[GeminiNarrator] Rate limited, skipping')
+    const llmBridge = bridgeRef.current
+    if (!llmBridge || isNarratingRef.current) return
+    if (!llmBridge.isReady()) {
+      console.log('[Narrator] Not ready, skipping')
       return
     }
 
     isNarratingRef.current = true
-    const bridge = getCosmoUIBridge()
+    const cosmoBridge = getCosmoUIBridge()
 
     try {
-      // Use generateCosmoNotification for event-based narrations
-      if (type === 'era_change' || type === 'milestone') {
-        const notification = await geminiRef.current.generateCosmoNotification(
+      // Gemini-specific: use generateCosmoNotification for events
+      if ((type === 'era_change' || type === 'milestone') && llmBridge instanceof GeminiLLMBridge) {
+        const notification = await llmBridge.generateCosmoNotification(
           type === 'era_change' ? 'era_change' : 'milestone',
           context,
           language
         )
 
         if (notification) {
-          // Save to memory
           const fullText = `${notification.title}. ${notification.content}`
           addToMemory(fullText)
 
-          bridge.addHudCard({
+          cosmoBridge.addHudCard({
             title: notification.title,
             content: notification.content,
             variant: notification.variant as 'info' | 'success' | 'warning',
@@ -172,15 +197,18 @@ export function useGeminiNarrator(
             dismissible: true,
             priority: type === 'era_change' ? 4 : 3,
           })
-          // === VOICE NARRATION: Speak the notification ===
           if (onNarration) {
             onNarration(fullText)
           }
         }
       } else {
-        // Use full narrative for observations
-        const response = await geminiRef.current.generateNarrative({
-          type: type === 'event_narration' ? 'event_narration' : 'world_observation',
+        // All providers: use generateNarrative (ILLMBridge interface)
+        const narrativeType = (type === 'era_change' || type === 'milestone')
+          ? 'event_narration'
+          : type === 'event_narration' ? 'event_narration' : 'world_observation'
+
+        const response = await llmBridge.generateNarrative({
+          type: narrativeType,
           context,
           event: eventDescription ? {
             type: 'observation',
@@ -194,30 +222,34 @@ export function useGeminiNarrator(
         })
 
         if (response.success && response.text) {
-          // Save to memory to avoid repetition
           addToMemory(response.text)
 
-          bridge.addHudCard({
-            title: 'VAEL Chronicle',
+          const title = type === 'era_change' ? 'New Era'
+            : type === 'milestone' ? 'Milestone'
+            : 'VAEL Chronicle'
+
+          cosmoBridge.addHudCard({
+            title,
             content: response.text.slice(0, 200),
-            variant: 'info',
-            icon: 'info',
+            variant: type === 'era_change' ? 'success' : 'info',
+            icon: type === 'era_change' ? 'bell' : type === 'milestone' ? 'star' : 'info',
             position: 'bottom-right',
             autoHideAfterSeconds: 12,
             dismissible: true,
-            priority: 2,
+            priority: type === 'era_change' ? 4 : type === 'milestone' ? 3 : 2,
           })
-          // === VOICE NARRATION: Speak the chronicle ===
           if (onNarration) {
             onNarration(response.text)
           }
         }
       }
 
-      // Update rate limit stats
-      setRateLimitStats(geminiRef.current.getRateLimitStats())
+      // Update rate limit stats (Gemini only)
+      if (llmBridge instanceof GeminiLLMBridge) {
+        setRateLimitStats(llmBridge.getRateLimitStats())
+      }
     } catch (error) {
-      console.error('[GeminiNarrator] Error:', error)
+      console.error('[Narrator] Error:', error)
     } finally {
       isNarratingRef.current = false
     }
@@ -225,13 +257,13 @@ export function useGeminiNarrator(
 
   // Main narration logic
   useEffect(() => {
-    if (!enabled || !stats || !geminiRef.current) {
-      console.log('[GeminiNarrator] Skip - enabled:', enabled, 'stats:', !!stats, 'bridge:', !!geminiRef.current)
+    if (!enabled || !stats || !bridgeRef.current) {
+      console.log('[Narrator] Skip - enabled:', enabled, 'stats:', !!stats, 'bridge:', !!bridgeRef.current)
       return
     }
 
     const tickDiff = stats.tick - lastNarrationTickRef.current
-    console.log('[GeminiNarrator] Check - tick:', stats.tick, 'lastTick:', lastNarrationTickRef.current, 'diff:', tickDiff, 'interval:', NARRATION_INTERVAL_TICKS)
+    console.log('[Narrator] Check - tick:', stats.tick, 'lastTick:', lastNarrationTickRef.current, 'diff:', tickDiff, 'interval:', NARRATION_INTERVAL_TICKS)
 
     const context = buildContext(stats)
 
@@ -269,7 +301,7 @@ export function useGeminiNarrator(
 
   // Manual narration trigger
   const triggerNarration = useCallback(async (type?: 'world_observation' | 'event_narration') => {
-    if (!stats || !geminiRef.current) return
+    if (!stats || !bridgeRef.current) return
 
     const context = buildContext(stats)
     await generateNarration(type || 'world_observation', context)
@@ -278,7 +310,7 @@ export function useGeminiNarrator(
   return {
     rateLimitStats,
     triggerNarration,
-    isEnabled: enabled && geminiRef.current !== null,
+    isEnabled: enabled && bridgeRef.current !== null,
   }
 }
 

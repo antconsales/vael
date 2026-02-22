@@ -216,6 +216,45 @@ export function pruneVocabulary(animae: Anima[]): Anima[] {
 }
 
 /**
+ * Limita la dimensione delle Q-table per Anima.
+ * Tiene gli stati con il valore Q massimo più alto (più appresi).
+ */
+export function pruneQTables(animae: Anima[]): Anima[] {
+  const maxStates = LIMITS.ANIMA.MAX_QTABLE_STATES
+
+  return animae.map(anima => {
+    const qBrain = anima.brain?.qBrain
+    if (!qBrain?.qTable) return anima
+
+    const entries = Object.entries(qBrain.qTable)
+    if (entries.length <= maxStates) return anima
+
+    // Tieni gli stati con il valore Q massimo più alto
+    const sorted = entries
+      .map(([key, values]) => ({
+        key,
+        values,
+        maxQ: Math.max(...Object.values(values)),
+      }))
+      .sort((a, b) => b.maxQ - a.maxQ)
+      .slice(0, maxStates)
+
+    const prunedTable: Record<string, Record<string, number>> = {}
+    for (const entry of sorted) {
+      prunedTable[entry.key] = entry.values
+    }
+
+    return {
+      ...anima,
+      brain: {
+        ...anima.brain,
+        qBrain: { ...qBrain, qTable: prunedTable },
+      },
+    }
+  })
+}
+
+/**
  * Pulisce eventi pendenti vecchi.
  */
 export function prunePendingEvents(
@@ -359,8 +398,11 @@ export function tickPruning(
     // 3. Prune vocabulary
     const vocabAnimae = pruneVocabulary(relResult.animae)
 
-    // 4. Prune trascese vecchie
-    const transcendedResult = pruneOldTranscended(vocabAnimae, currentTick)
+    // 4. Prune Q-tables troppo grandi
+    const qPrunedAnimae = pruneQTables(vocabAnimae)
+
+    // 5. Prune trascese vecchie
+    const transcendedResult = pruneOldTranscended(qPrunedAnimae, currentTick)
 
     updatedWorld = {
       ...updatedWorld,

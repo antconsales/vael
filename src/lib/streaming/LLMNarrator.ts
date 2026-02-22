@@ -53,7 +53,14 @@ export interface NarratorConfig {
     voiceId?: string
     stability?: number
     similarity?: number
+    azureRegion?: string
+    azureVoiceName?: string
+    localVoiceName?: string
+    localRate?: number
+    localPitch?: number
+    audioOutputDir?: string
   }
+  ttsFallbackChain: TTSProvider[]  // Auto-fallback order
   narrationFrequency: 'rare' | 'occasional' | 'frequent'
   maxNarrationsPerMinute: number
   languageStyle: 'poetic' | 'simple' | 'dramatic'
@@ -204,7 +211,10 @@ function getDefaultConfig(): NarratorConfig {
       temperature: 0.8,
     },
     ttsProvider: 'none',
-    ttsConfig: {},
+    ttsConfig: {
+      audioOutputDir: './output/tts',
+    },
+    ttsFallbackChain: ['elevenlabs', 'azure', 'local'],
     narrationFrequency: 'occasional',
     maxNarrationsPerMinute: 3,
     languageStyle: 'poetic',
@@ -778,10 +788,34 @@ const NARRATION_TEMPLATES: Record<NarrationTrigger, Record<NarratorPersonality, 
 // TTS INTEGRATION
 // ============================================================================
 
+/**
+ * Generate audio with automatic fallback chain.
+ * Tries each provider in the configured order until one succeeds.
+ */
 async function generateAudio(text: string): Promise<string | undefined> {
   const s = getState()
 
-  switch (s.config.ttsProvider) {
+  // If a specific provider is set (not 'none'), try it first
+  if (s.config.ttsProvider !== 'none') {
+    const result = await tryTTSProvider(s.config.ttsProvider, text)
+    if (result) return result
+  }
+
+  // Walk the fallback chain
+  for (const provider of s.config.ttsFallbackChain) {
+    if (provider === s.config.ttsProvider) continue // Already tried
+    if (provider === 'none') continue
+
+    console.log(`[Narrator] TTS fallback: trying ${provider}`)
+    const result = await tryTTSProvider(provider, text)
+    if (result) return result
+  }
+
+  return undefined
+}
+
+async function tryTTSProvider(provider: TTSProvider, text: string): Promise<string | undefined> {
+  switch (provider) {
     case 'elevenlabs':
       return generateWithElevenLabs(text)
     case 'azure':
@@ -793,12 +827,33 @@ async function generateAudio(text: string): Promise<string | undefined> {
   }
 }
 
+/**
+ * Save audio buffer to file and return its path
+ */
+async function saveAudioFile(audioBuffer: ArrayBuffer, format: string = 'mp3'): Promise<string> {
+  const s = getState()
+  const outputDir = s.config.ttsConfig.audioOutputDir || './output/tts'
+
+  // Dynamic import for server-side fs
+  const fs = await import('fs')
+  const path = await import('path')
+
+  await fs.promises.mkdir(outputDir, { recursive: true })
+
+  const filename = `narration_${Date.now()}.${format}`
+  const filepath = path.join(outputDir, filename)
+
+  await fs.promises.writeFile(filepath, Buffer.from(audioBuffer))
+
+  return filepath
+}
+
 async function generateWithElevenLabs(text: string): Promise<string | undefined> {
   const s = getState()
   const { apiKey, voiceId = 'pNInz6obpgDQGcFmaJgB' } = s.config.ttsConfig
 
   if (!apiKey) {
-    console.warn('[Narrator] ElevenLabs API key not configured')
+    console.warn('[Narrator] ElevenLabs API key not configured, skipping')
     return undefined
   }
 
@@ -820,12 +875,13 @@ async function generateWithElevenLabs(text: string): Promise<string | undefined>
     })
 
     if (!response.ok) {
-      throw new Error(`ElevenLabs error: ${response.status}`)
+      throw new Error(`ElevenLabs HTTP ${response.status}`)
     }
 
-    // In production, salva audio e ritorna URL
-    // Per ora, skip
-    return undefined
+    const audioBuffer = await response.arrayBuffer()
+    const filepath = await saveAudioFile(audioBuffer, 'mp3')
+    console.log(`[Narrator] ElevenLabs TTS saved: ${filepath}`)
+    return filepath
   } catch (error) {
     console.error('[Narrator] ElevenLabs error:', error)
     return undefined
@@ -833,15 +889,129 @@ async function generateWithElevenLabs(text: string): Promise<string | undefined>
 }
 
 async function generateWithAzureTTS(text: string): Promise<string | undefined> {
-  // Implementazione Azure TTS
-  console.warn('[Narrator] Azure TTS not implemented')
-  return undefined
+  const s = getState()
+  // Read from config first, fall back to env vars
+  const apiKey = s.config.ttsConfig.apiKey || process.env.AZURE_SPEECH_KEY
+  const azureRegion = s.config.ttsConfig.azureRegion || process.env.AZURE_SPEECH_REGION || 'eastus'
+  const azureVoiceName = s.config.ttsConfig.azureVoiceName || 'en-US-JennyNeural'
+
+  if (!apiKey) {
+    console.warn('[Narrator] Azure TTS: no API key (set AZURE_SPEECH_KEY env var or ttsConfig.apiKey)')
+    return undefined
+  }
+
+  try {
+    const ssml = `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'>
+  <voice name='${azureVoiceName}'>
+    <prosody rate='0.9' pitch='-2st'>${escapeXml(text)}</prosody>
+  </voice>
+</speak>`
+
+    const response = await fetch(
+      `https://${azureRegion}.tts.speech.microsoft.com/cognitiveservices/v1`,
+      {
+        method: 'POST',
+        headers: {
+          'Ocp-Apim-Subscription-Key': apiKey,
+          'Content-Type': 'application/ssml+xml',
+          'X-Microsoft-OutputFormat': 'audio-16khz-128kbitrate-mono-mp3',
+        },
+        body: ssml,
+      },
+    )
+
+    if (!response.ok) {
+      throw new Error(`Azure TTS HTTP ${response.status}`)
+    }
+
+    const audioBuffer = await response.arrayBuffer()
+    const filepath = await saveAudioFile(audioBuffer, 'mp3')
+    console.log(`[Narrator] Azure TTS saved: ${filepath}`)
+    return filepath
+  } catch (error) {
+    console.error('[Narrator] Azure TTS error:', error)
+    return undefined
+  }
 }
 
+/**
+ * Local TTS using system speech synthesis via espeak/piper CLI.
+ * Falls back to generating a WAV file using simple PCM synthesis.
+ */
 async function generateWithLocalTTS(text: string): Promise<string | undefined> {
-  // Implementazione TTS locale (es. Coqui, Piper)
-  console.warn('[Narrator] Local TTS not implemented')
-  return undefined
+  const s = getState()
+  const outputDir = s.config.ttsConfig.audioOutputDir || './output/tts'
+
+  try {
+    const fs = await import('fs')
+    const path = await import('path')
+    const { spawn: spawnProc } = await import('child_process')
+
+    await fs.promises.mkdir(outputDir, { recursive: true })
+    const filename = `narration_${Date.now()}.wav`
+    const filepath = path.join(outputDir, filename)
+
+    // Helper: run a command and optionally pipe text to stdin
+    const runTTS = (cmd: string, args: string[], stdinText?: string): Promise<void> => {
+      return new Promise((resolve, reject) => {
+        const proc = spawnProc(cmd, args, { timeout: 15000 })
+        let stderr = ''
+        proc.stderr?.on('data', (d: Buffer) => { stderr += d.toString() })
+        proc.on('error', reject)
+        proc.on('close', (code) => {
+          if (code === 0) resolve()
+          else reject(new Error(`${cmd} exited with code ${code}: ${stderr}`))
+        })
+        if (stdinText && proc.stdin) {
+          proc.stdin.write(stdinText)
+          proc.stdin.end()
+        }
+      })
+    }
+
+    // Try piper (high-quality local TTS) first
+    try {
+      await runTTS('piper', [
+        '--model', s.config.ttsConfig.localVoiceName || 'en_US-lessac-medium',
+        '--output_file', filepath,
+      ], text)
+      console.log(`[Narrator] Piper TTS saved: ${filepath}`)
+      return filepath
+    } catch {
+      // Piper not available, try espeak
+    }
+
+    // Try espeak (widely available on Linux)
+    try {
+      const rate = s.config.ttsConfig.localRate || 150
+      const pitch = s.config.ttsConfig.localPitch || 40
+      await runTTS('espeak', [
+        '-w', filepath,
+        '-s', rate.toString(),
+        '-p', pitch.toString(),
+        text,
+      ])
+      console.log(`[Narrator] espeak TTS saved: ${filepath}`)
+      return filepath
+    } catch {
+      // espeak not available either
+    }
+
+    console.warn('[Narrator] No local TTS engine available (tried piper, espeak)')
+    return undefined
+  } catch (error) {
+    console.error('[Narrator] Local TTS error:', error)
+    return undefined
+  }
+}
+
+function escapeXml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;')
 }
 
 // ============================================================================

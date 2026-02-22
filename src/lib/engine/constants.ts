@@ -14,43 +14,43 @@
 export const FEATURES = {
   /**
    * Tool System - Crafting, artifacts, and monuments
-   * Status: INTEGRATED - Animae can create and use tools
-   * When enabled: Animae can create and use tools
+   * Status: ENABLED (Phase 6) - Wired into Anima decision loop,
+   * tools affect survival fitness, artifacts persist in world state.
    */
   TOOL_SYSTEM: true,
 
   /**
    * Infinite World - Procedural chunk-based world expansion
-   * Status: INTEGRATED - World expands dynamically as Animae explore
-   * When enabled: World expands as Animae explore edges
+   * Status: ENABLED (Phase 9) - ChunkManager handles dynamic expansion,
+   * WorldCanvas culls non-visible chunks for performance.
    */
   INFINITE_WORLD: true,
 
   /**
    * HLS Streaming - Server-side rendering and Twitch/YouTube streaming
-   * Status: PARTIAL - code exists but FFmpeg integration incomplete
-   * When enabled: Enables streaming endpoints and server rendering
+   * Status: ENABLED (Phase 8) - FFmpeg integration complete, adaptive
+   * bitrate with 720p/480p/360p variants via VideoEncoder.
    */
-  HLS_STREAMING: false,
+  HLS_STREAMING: true,
 
   /**
    * Streaming Platform Integration - Twitch/YouTube chat commands and events
-   * Status: IMPLEMENTED
-   * When enabled: Chat commands (!spawn, !energy) work in simulation
+   * Status: ENABLED (Phase 8) - EventSub reconnection, event dedup,
+   * chat commands (!spawn, !energy, !observe) fully functional.
    */
   STREAMING_INTEGRATION: true,
 
   /**
    * Theory of Mind - Animae model other Animae's mental states
-   * Status: ACTIVE (optimized) - runs at reduced frequency
-   * When disabled: Simplifies social decisions
+   * Status: ENABLED (optimized) - Runs at reduced frequency per
+   * PERFORMANCE.TOM_SETTINGS, max 3 updates + 2 verifications per tick.
    */
   THEORY_OF_MIND: true,
 
   /**
    * Dreams Impact Behavior - Dreaming affects decision making
-   * Status: ACTIVE - Dreams now influence behavior via cognitiveModifiers
-   * When enabled: Dream insights modify explore/social/caution/creativity bonuses
+   * Status: ENABLED - Dreams influence behavior via cognitiveModifiers,
+   * dream insights modify explore/social/caution/creativity bonuses.
    */
   DREAMS_IMPACT_BEHAVIOR: true,
 } as const
@@ -1000,6 +1000,8 @@ export const LIMITS = {
     MAX_APPENDAGES: 12,
     /** Età per pruning memorie vecchie (ticks) */
     MEMORY_PRUNE_AGE: 10000,
+    /** Massimo stati nella Q-table per Anima */
+    MAX_QTABLE_STATES: 200,
   },
 
   /** Limiti globali mondo */

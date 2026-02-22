@@ -295,6 +295,91 @@ export class SimulationErrorBoundary extends Component<SimulationErrorBoundaryPr
 }
 
 // ============================================================================
+// PANEL ERROR BOUNDARY (for Sidebar, DeepZoom, Timeline, etc.)
+// ============================================================================
+
+interface PanelErrorBoundaryProps {
+  children: ReactNode
+  panelName?: string
+  onError?: (error: Error) => void
+}
+
+interface PanelErrorState {
+  hasError: boolean
+  error: Error | null
+  retryCount: number
+}
+
+/**
+ * Compact error boundary for inline panels (Sidebar tabs, DeepZoom, Timeline, etc.).
+ * Shows a small fallback UI instead of crashing the entire page.
+ * Auto-retries up to 3 times with exponential backoff.
+ */
+export class PanelErrorBoundary extends Component<PanelErrorBoundaryProps, PanelErrorState> {
+  private retryTimeout: ReturnType<typeof setTimeout> | null = null
+
+  constructor(props: PanelErrorBoundaryProps) {
+    super(props)
+    this.state = { hasError: false, error: null, retryCount: 0 }
+  }
+
+  static getDerivedStateFromError(error: Error): Partial<PanelErrorState> {
+    return { hasError: true, error }
+  }
+
+  componentDidCatch(error: Error, errorInfo: ErrorInfo): void {
+    const label = this.props.panelName || 'Panel'
+    console.error(`[PanelErrorBoundary:${label}] Caught error:`, error.message)
+    this.props.onError?.(error)
+
+    // Auto-retry with backoff (2s, 4s, 8s)
+    if (this.state.retryCount < 3) {
+      const delay = 2000 * Math.pow(2, this.state.retryCount)
+      this.retryTimeout = setTimeout(() => {
+        this.setState(prev => ({
+          hasError: false,
+          error: null,
+          retryCount: prev.retryCount + 1,
+        }))
+      }, delay)
+    }
+  }
+
+  componentWillUnmount(): void {
+    if (this.retryTimeout) clearTimeout(this.retryTimeout)
+  }
+
+  private handleRetry = (): void => {
+    this.setState({ hasError: false, error: null, retryCount: 0 })
+  }
+
+  render(): ReactNode {
+    if (!this.state.hasError) return this.props.children
+
+    const label = this.props.panelName || 'Component'
+
+    return (
+      <div className="flex flex-col items-center justify-center p-4 text-center min-h-[120px]">
+        <div className="text-white/40 text-sm mb-2">
+          {this.state.retryCount < 3
+            ? `${label} recovering...`
+            : `${label} failed to load`
+          }
+        </div>
+        {this.state.retryCount >= 3 && (
+          <button
+            onClick={this.handleRetry}
+            className="px-3 py-1 text-xs bg-white/10 hover:bg-white/20 text-white/60 rounded transition-colors"
+          >
+            Retry
+          </button>
+        )}
+      </div>
+    )
+  }
+}
+
+// ============================================================================
 // HOOKS
 // ============================================================================
 

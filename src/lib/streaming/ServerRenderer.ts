@@ -83,8 +83,10 @@ export interface CosmicEventRenderData {
 // CONSTANTS
 // ============================================================================
 
-const WORLD_WIDTH = 80
-const WORLD_HEIGHT = 60
+import { WORLD } from '@/lib/engine/constants'
+
+const WORLD_WIDTH = WORLD.WIDTH
+const WORLD_HEIGHT = WORLD.HEIGHT
 
 const CYCLE_COLORS = {
   dawn: { bg: '#1a1a2e', accent: '#e8a4b8' },

@@ -1,4 +1,3 @@
-// @ts-nocheck - TODO: Fix type mismatches with current Anima/World types
 /**
  * VAEL - Content Export System
  *
@@ -6,14 +5,41 @@
  * Useful for creating recap videos, analyzing evolution, and storytelling.
  */
 
-import { World, WorldEvent, Anima } from '../types'
+import { World, WorldEvent, Anima, Glyph } from '../types'
 import { getDatabase } from '../db'
 import fs from 'fs'
-import path from 'path'
+
+/**
+ * Legacy snapshot data may contain world-level language/culture fields
+ * that no longer exist on the current World interface.
+ */
+interface LegacySnapshotWorld extends World {
+  language?: {
+    glyphs?: Array<{ id: string; meaning: string; shareCount: number }>
+    grammar?: unknown[]
+    semanticNetwork?: { size: number }
+  }
+  culture?: {
+    myths?: Array<{ title: string }>
+    rituals?: Array<{ name: string }>
+  }
+}
 
 export interface ExportConfig {
   outputDir: string
   format: 'json' | 'csv' | 'markdown'
+}
+
+interface EventRow {
+  event_data: string
+  tick: number
+  event_type: string
+  timestamp: number
+}
+
+interface SnapshotRow {
+  tick: number
+  file_path: string
 }
 
 // ============================================================================
@@ -37,7 +63,7 @@ export function exportEvents(
     WHERE world_id = ? AND tick >= ? AND tick <= ?
   `
 
-  const params: any[] = [worldId, startTick, endTick]
+  const params: (string | number)[] = [worldId, startTick, endTick]
 
   if (eventTypes && eventTypes.length > 0) {
     query += ` AND event_type IN (${eventTypes.map(() => '?').join(',')})`
@@ -46,9 +72,9 @@ export function exportEvents(
 
   query += ` ORDER BY tick ASC`
 
-  const rows = db.prepare(query).all(...params) as any[]
+  const rows = db.prepare(query).all(...params) as EventRow[]
 
-  return rows.map(row => JSON.parse(row.event_data))
+  return rows.map(row => JSON.parse(row.event_data) as WorldEvent)
 }
 
 /**
@@ -100,7 +126,7 @@ export function buildGenealogyTree(world: World): GenealogyNode[] {
       generation: anima.generation,
       born: anima.bornAtTick,
       died: anima.transcendedAtTick,
-      parents: anima.parentIds || [],
+      parents: anima.lineage.length > 0 ? anima.lineage.slice(0, 2) : [],
       children: [], // Filled in next pass
       fitness: calculateFitness(anima, world),
     })
@@ -157,9 +183,9 @@ function calculateFitness(anima: Anima, world: World): number {
 
   return (
     age * 0.3 +
-    (anima.relationships?.length || 0) * 10 +
-    (anima.memories?.length || 0) * 0.5 +
-    (anima.vocabulary?.knownGlyphs?.length || 0) * 2
+    anima.relationships.length * 10 +
+    anima.memories.length * 0.5 +
+    anima.vocabulary.known.length * 2
   )
 }
 
@@ -179,6 +205,22 @@ export interface CultureSnapshot {
 }
 
 /**
+ * Collect unique glyphs across all Animae vocabularies
+ */
+function collectGlyphsFromAnimae(animae: Anima[]): Glyph[] {
+  const glyphMap = new Map<string, Glyph>()
+  for (const anima of animae) {
+    for (const glyph of anima.vocabulary.known) {
+      const existing = glyphMap.get(glyph.id)
+      if (!existing || glyph.shareCount > existing.shareCount) {
+        glyphMap.set(glyph.id, glyph)
+      }
+    }
+  }
+  return Array.from(glyphMap.values()).sort((a, b) => b.shareCount - a.shareCount)
+}
+
+/**
  * Extract culture evolution over time
  */
 export function exportCultureTimeline(
@@ -193,7 +235,7 @@ export function exportCultureTimeline(
     FROM snapshots
     WHERE world_id = ?
     ORDER BY tick ASC
-  `).all(worldId) as any[]
+  `).all(worldId) as SnapshotRow[]
 
   const timeline: CultureSnapshot[] = []
 
@@ -202,17 +244,20 @@ export function exportCultureTimeline(
 
     try {
       const data = JSON.parse(fs.readFileSync(snapshot.file_path, 'utf-8'))
-      const world = data.world as World
+      const world = data.world as LegacySnapshotWorld
+
+      // Legacy snapshots may have world.language; current ones aggregate from animae
+      const glyphs = world.language?.glyphs ?? collectGlyphsFromAnimae(world.animae)
 
       timeline.push({
         tick: world.time.tick,
         era: world.time.era,
         eraName: world.time.eraName,
         population: world.animae.length,
-        totalGlyphs: world.language?.glyphs?.length || 0,
-        dominantGlyphs: world.language?.glyphs?.slice(0, 5).map(g => g.symbol) || [],
-        myths: world.culture?.myths?.map(m => m.title) || [],
-        rituals: world.culture?.rituals?.map(r => r.name) || [],
+        totalGlyphs: glyphs.length,
+        dominantGlyphs: glyphs.slice(0, 5).map(g => g.meaning as string),
+        myths: world.culture?.myths?.map(m => m.title) ?? [],
+        rituals: world.culture?.rituals?.map(r => r.name) ?? [],
       })
     } catch {
       // Skip corrupted snapshots
@@ -272,27 +317,39 @@ export function exportLanguageEvolution(worldId: string): LanguageStats[] {
     FROM snapshots
     WHERE world_id = ?
     ORDER BY tick ASC
-  `).all(worldId) as any[]
+  `).all(worldId) as SnapshotRow[]
 
   const stats: LanguageStats[] = []
 
   for (const snapshot of snapshots) {
     try {
       const data = JSON.parse(fs.readFileSync(snapshot.file_path, 'utf-8'))
-      const world = data.world as World
+      const world = data.world as LegacySnapshotWorld
 
-      if (!world.language) continue
+      // Legacy snapshots: world.language; current: aggregate from animae
+      if (world.language) {
+        const glyphs = world.language.glyphs ?? []
+        const totalUse = glyphs.reduce((sum, g) => sum + (g.shareCount ?? 0), 0)
 
-      const glyphs = world.language.glyphs || []
-      const totalUse = glyphs.reduce((sum, g) => sum + (g.useCount || 0), 0)
+        stats.push({
+          tick: world.time.tick,
+          vocabularySize: glyphs.length,
+          grammarRules: world.language.grammar?.length ?? 0,
+          averageUseCount: glyphs.length > 0 ? totalUse / glyphs.length : 0,
+          semanticDensity: world.language.semanticNetwork?.size ?? 0,
+        })
+      } else {
+        const glyphs = collectGlyphsFromAnimae(world.animae)
+        const totalUse = glyphs.reduce((sum, g) => sum + g.shareCount, 0)
 
-      stats.push({
-        tick: world.time.tick,
-        vocabularySize: glyphs.length,
-        grammarRules: world.language.grammar?.length || 0,
-        averageUseCount: glyphs.length > 0 ? totalUse / glyphs.length : 0,
-        semanticDensity: world.language.semanticNetwork?.size || 0,
-      })
+        stats.push({
+          tick: world.time.tick,
+          vocabularySize: glyphs.length,
+          grammarRules: 0,
+          averageUseCount: glyphs.length > 0 ? totalUse / glyphs.length : 0,
+          semanticDensity: 0,
+        })
+      }
     } catch {
       // Skip
     }
@@ -327,53 +384,71 @@ export function extractHighlights(
 
   for (const event of events) {
     let highlight: Highlight | null = null
+    const d = event.data
 
     switch (event.type) {
-      case 'birth':
-        if (event.data?.generation >= 10) {
+      case 'birth': {
+        const generation = typeof d.generation === 'number' ? d.generation : 0
+        if (generation >= 10) {
+          const name = typeof d.name === 'string' ? d.name : 'Unknown'
+          const animaId = typeof d.animaId === 'string' ? d.animaId : ''
           highlight = {
             tick: event.tick,
             type: 'birth',
-            significance: Math.min(event.data.generation / 50, 1),
-            description: `${event.data.name} born (Generation ${event.data.generation})`,
-            participants: [event.data.animaId],
+            significance: Math.min(generation / 50, 1),
+            description: `${name} born (Generation ${generation})`,
+            participants: [animaId],
           }
         }
         break
+      }
 
-      case 'transcendence':
-        if (event.data?.age > 5000) {
+      case 'transcendence': {
+        const age = typeof d.age === 'number' ? d.age : 0
+        if (age > 5000) {
+          const name = typeof d.name === 'string' ? d.name : 'Unknown'
+          const animaId = typeof d.animaId === 'string' ? d.animaId : ''
           highlight = {
             tick: event.tick,
             type: 'transcendence',
-            significance: Math.min(event.data.age / 10000, 1),
-            description: `${event.data.name} transcended after ${event.data.age} ticks`,
-            participants: [event.data.animaId],
+            significance: Math.min(age / 10000, 1),
+            description: `${name} transcended after ${age} ticks`,
+            participants: [animaId],
           }
         }
         break
+      }
 
-      case 'bond_formed':
-        if (event.data?.strength > 0.8) {
+      case 'bond_formed': {
+        const strength = typeof d.strength === 'number' ? d.strength : 0
+        if (strength > 0.8) {
+          const anima1 = typeof d.anima1 === 'string' ? d.anima1 : 'Unknown'
+          const anima2 = typeof d.anima2 === 'string' ? d.anima2 : 'Unknown'
+          const anima1Id = typeof d.anima1Id === 'string' ? d.anima1Id : ''
+          const anima2Id = typeof d.anima2Id === 'string' ? d.anima2Id : ''
           highlight = {
             tick: event.tick,
             type: 'bond',
-            significance: event.data.strength,
-            description: `${event.data.anima1} and ${event.data.anima2} formed a strong bond`,
-            participants: [event.data.anima1Id, event.data.anima2Id],
+            significance: strength,
+            description: `${anima1} and ${anima2} formed a strong bond`,
+            participants: [anima1Id, anima2Id],
           }
         }
         break
+      }
 
-      case 'era_change':
+      case 'era_change': {
+        const era = typeof d.era === 'number' ? d.era : 0
+        const eraName = typeof d.eraName === 'string' ? d.eraName : 'Unknown'
         highlight = {
           tick: event.tick,
           type: 'milestone',
           significance: 1.0,
-          description: `Era ${event.data.era}: ${event.data.eraName}`,
+          description: `Era ${era}: ${eraName}`,
           participants: [],
         }
         break
+      }
     }
 
     if (highlight && highlight.significance >= minSignificance) {

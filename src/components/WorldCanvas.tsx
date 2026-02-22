@@ -19,6 +19,10 @@
 import { useRef, useEffect, useCallback, useMemo, useState } from 'react'
 import { AnimaSnapshot, AnimaMorphology, AnimaAppendage, AnimaBody, Island, WorldBounds, ResourceSnapshot, WeatherSnapshot } from '@/hooks/useVael'
 import { LayerVisibility, getResourceCategory, RESOURCE_CATEGORIES } from './MapLegend'
+import dynamic from 'next/dynamic'
+
+// WebGL Canvas - lazy loaded, client-only
+const WebGLCanvas = dynamic(() => import('./WebGLCanvas'), { ssr: false })
 
 // Visual Systems
 import {
@@ -77,8 +81,10 @@ import { buildLLMContext, LLMWorldContext, WorldMood } from '@/lib/kronos/LLMBri
 // CONSTANTS
 // ============================================================================
 
-const WORLD_WIDTH = 80
-const WORLD_HEIGHT = 60
+import { WORLD } from '@/lib/engine/constants'
+
+const WORLD_WIDTH = WORLD.WIDTH
+const WORLD_HEIGHT = WORLD.HEIGHT
 const LERP_SPEED = 0.08 // Velocità interpolazione - più lento = più fluido
 
 // Soglia per rilevare wrap-around (se la differenza è > metà mondo, è un wrap)
@@ -89,6 +95,10 @@ const WRAP_THRESHOLD_Y = WORLD_HEIGHT / 2
 const DENSITY_GRID_SIZE = 8 // Dimensione celle griglia densità
 const DENSITY_DECAY = 0.98 // Quanto velocemente decade la densità (più vicino a 1 = più lento)
 const CLUSTER_THRESHOLD = 0.3 // Soglia per considerare un'area un cluster
+
+// WebGL auto-switch threshold
+// When Animae count exceeds this, switch to GPU-accelerated WebGL renderer
+const WEBGL_THRESHOLD = 200
 
 // Camera / Zoom constants - INFINITE UNIVERSE
 // Lower MIN_ZOOM allows viewing more of the cosmos
@@ -101,8 +111,35 @@ const PAN_SPEED = 1
 const MAX_TILT = 60      // Max rotation on X axis (pitch) in degrees
 const MAX_ORBIT = 45     // Max rotation on Y axis (yaw) in degrees
 const ROTATION_SPEED = 0.3  // Sensitivity of rotation
-const ROTATION_LERP = 0.012  // Smoothness of rotation transitions (più basso = più fluido, was 0.03)
 const CAMERA_DISTANCE = 150 // Virtual camera distance for perspective
+
+// Ease-in-out cubic for smooth camera transitions
+// t: progress 0-1, returns eased value 0-1
+function easeInOutCubic(t: number): number {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
+}
+
+// Camera rotation transition duration in ms
+const ROTATION_TRANSITION_MS = 2400
+
+// Shot type display labels
+const SHOT_TYPE_LABELS: Record<string, { label: string; icon: string }> = {
+  panoramic: { label: 'Panoramic', icon: '🌅' },
+  aerial: { label: 'Aerial', icon: '🦅' },
+  tracking: { label: 'Tracking', icon: '🎯' },
+  group: { label: 'Group', icon: '👥' },
+  close_up: { label: 'Close-Up', icon: '🔍' },
+  wander: { label: 'Wander', icon: '🌀' },
+  sweeping: { label: 'Sweeping', icon: '🎬' },
+}
+
+/** Info about the current camera shot, exposed for HUD overlay */
+interface ShotHUDInfo {
+  type: string
+  reason: string
+  duration: number
+  startedAt: number // timestamp ms
+}
 
 // ============================================================================
 // TRUE 3D PROJECTION
@@ -292,6 +329,9 @@ function calculateOrganicPulse(phase: number, tick: number): number {
 // COMPONENT
 // ============================================================================
 
+/** Anima context menu action type */
+export type AnimaContextAction = 'focus' | 'details' | 'gift' | 'communicate'
+
 interface WorldCanvasProps {
   animae: AnimaSnapshot[]
   islands?: Island[]
@@ -301,6 +341,8 @@ interface WorldCanvasProps {
   cycle: 'dawn' | 'day' | 'dusk' | 'night'
   selectedAnimaId: string | null
   onAnimaClick: (anima: AnimaSnapshot) => void
+  /** Callback for context menu actions on an Anima */
+  onAnimaContextAction?: (anima: AnimaSnapshot, action: AnimaContextAction) => void
   /** Visibilità dei layer - se undefined, mostra tutto */
   layerVisibility?: LayerVisibility
   /** Abilita camera AI automatica che segue eventi interessanti */
@@ -317,6 +359,27 @@ interface WorldCanvasProps {
   cameraPositionOverride?: { x: number; y: number }
   /** Callback per eventi cosmici (aurora, eclipse, etc.) */
   onCosmicEvent?: (eventType: string, duration: number) => void
+  /** Callback for camera director status updates (FunctionGemma connection, latency, etc.) */
+  onCameraStatus?: (status: CameraDirectorStatus) => void
+  /** Callback when camera shot changes (for history trail) */
+  onCameraShot?: (shot: CameraShot) => void
+  /** Callback when user scrolls past MAX_ZOOM with selected Anima (triggers deep zoom) */
+  onDeepZoomEnter?: (animaId: string) => void
+}
+
+/** Status info reported by the camera director */
+export interface CameraDirectorStatus {
+  /** Whether the AI engine is connected and ready */
+  online: boolean
+  /** Whether the model is loaded in the backend */
+  modelLoaded: boolean
+  /** Backend type: 'ollama' | 'smart' | 'gemini' */
+  backend: string
+  /** Average latency in ms (0 if no calls yet) */
+  latencyMs: number
+  /** Number of AI-driven calls vs rule-based fallback */
+  aiCalls: number
+  fallbackCalls: number
 }
 
 // Default bounds per compatibilità
@@ -350,6 +413,7 @@ export default function WorldCanvas({
   cycle,
   selectedAnimaId,
   onAnimaClick,
+  onAnimaContextAction,
   layerVisibility = DEFAULT_LAYER_VISIBILITY,
   smartCameraEnabled = false,
   cameraBackend = 'functiongemma',
@@ -358,6 +422,9 @@ export default function WorldCanvas({
   zoomOverride,
   cameraPositionOverride,
   onCosmicEvent,
+  onCameraStatus,
+  onCameraShot,
+  onDeepZoomEnter,
 }: WorldCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const animationRef = useRef<number | null>(null)
@@ -378,6 +445,38 @@ export default function WorldCanvas({
   const cameraDirectorRef = useRef<FunctionGemmaCameraDirector | CameraDirectorAI | null>(null)
   const currentShotRef = useRef<CameraShot | null>(null)
   const activeCameraBackendRef = useRef<CameraDirectorBackend | null>(null)
+
+  // WebGL renderer: auto-switch when population exceeds threshold
+  const [useWebGL, setUseWebGL] = useState(false)
+  const [webGLFailed, setWebGLFailed] = useState(false)
+  const webGLCheckRef = useRef(0) // debounce threshold checks
+
+  // Context menu state for Anima quick-actions
+  const [contextMenu, setContextMenu] = useState<{
+    x: number
+    y: number
+    anima: AnimaSnapshot
+  } | null>(null)
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  // Auto-switch to WebGL when Animae count exceeds threshold
+  useEffect(() => {
+    // Debounce: only check every 30 frames to avoid rapid toggling
+    webGLCheckRef.current++
+    if (webGLCheckRef.current % 30 !== 0) return
+
+    const count = animae.length
+    const shouldUseWebGL = count > WEBGL_THRESHOLD && !webGLFailed
+
+    if (shouldUseWebGL !== useWebGL) {
+      setUseWebGL(shouldUseWebGL)
+      if (shouldUseWebGL) {
+        console.log(`[WorldCanvas] Switching to WebGL renderer (${count} Animae > ${WEBGL_THRESHOLD} threshold)`)
+      } else {
+        console.log(`[WorldCanvas] Switching to Canvas 2D renderer (${count} Animae <= ${WEBGL_THRESHOLD} threshold)`)
+      }
+    }
+  }, [animae.length, webGLFailed, useWebGL])
 
   // Initialize Smart Camera
   useEffect(() => {
@@ -424,6 +523,47 @@ export default function WorldCanvas({
     activeCameraBackendRef.current = cameraBackend
   }, [smartCameraEnabled, cameraBackend])
 
+  // Report camera director status periodically
+  useEffect(() => {
+    if (!onCameraStatus) return
+
+    const reportStatus = () => {
+      const director = cameraDirectorRef.current
+      if (!director || !('getStats' in director)) {
+        onCameraStatus({
+          online: false,
+          modelLoaded: false,
+          backend: cameraBackend === 'smart' ? 'smart' : cameraBackend,
+          latencyMs: 0,
+          aiCalls: 0,
+          fallbackCalls: 0,
+        })
+        return
+      }
+
+      const stats = (director as FunctionGemmaCameraDirector).getStats()
+      const engineStatus = stats.engineStatus
+
+      onCameraStatus({
+        online: engineStatus?.ready ?? false,
+        modelLoaded: engineStatus?.modelLoaded ?? false,
+        backend: engineStatus?.backend ?? cameraBackend,
+        latencyMs: engineStatus?.lastCallMs ?? 0,
+        aiCalls: stats.functionGemmaCalls,
+        fallbackCalls: stats.fallbackCalls,
+      })
+    }
+
+    // Initial report after a short delay (engine init is async)
+    const initialTimeout = setTimeout(reportStatus, 2000)
+    const interval = setInterval(reportStatus, 5000)
+
+    return () => {
+      clearTimeout(initialTimeout)
+      clearInterval(interval)
+    }
+  }, [onCameraStatus, cameraBackend])
+
   // Camera state for infinite world navigation
   const [zoom, setZoom] = useState(1)
   const [panX, setPanX] = useState(0)
@@ -454,8 +594,29 @@ export default function WorldCanvas({
   const targetTiltRef = useRef(0)
   const targetOrbitRef = useRef(0)
 
+  // Eased rotation transition tracking
+  const rotationTransitionRef = useRef({
+    startTilt: 0,
+    startOrbit: 0,
+    endTilt: 0,
+    endOrbit: 0,
+    startTime: 0,
+    duration: ROTATION_TRANSITION_MS,
+  })
+
   // Camera ref for animation loop access
   const cameraRef = useRef({ zoom: 1, panX: 0, panY: 0, tilt: 0, orbit: 0 })
+
+  // Shot HUD overlay state (updated when shot changes, not every frame)
+  const [shotHUD, setShotHUD] = useState<ShotHUDInfo | null>(null)
+  const [shotHUDVisible, setShotHUDVisible] = useState(false)
+  const lastShotTypeRef = useRef<string | null>(null)
+  const shotHUDTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  // Cinematic letterbox mode — triggered during dramatic shots
+  const [letterboxActive, setLetterboxActive] = useState(false)
+  const letterboxTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const DRAMATIC_SHOT_TYPES = useMemo(() => new Set(['sweeping', 'aerial', 'panoramic']), [])
 
   // Drag state for panning
   const isDraggingRef = useRef(false)
@@ -548,18 +709,33 @@ export default function WorldCanvas({
     cameraRef.current = { zoom, panX, panY, tilt, orbit }
   }, [zoom, panX, panY, tilt, orbit])
 
-  // Sync target rotation refs con state (per accesso dall'interval senza re-render)
+  // Sync target rotation refs and start eased transition when target changes
   useEffect(() => {
+    const rt = rotationTransitionRef.current
+    // Capture current actual tilt/orbit as start point for new transition
+    rt.startTilt = targetTiltRef.current !== targetTilt ? tilt : rt.startTilt
+    rt.startOrbit = targetOrbitRef.current !== targetOrbit ? orbit : rt.startOrbit
+    rt.endTilt = targetTilt
+    rt.endOrbit = targetOrbit
+    rt.startTime = performance.now()
+
     targetTiltRef.current = targetTilt
     targetOrbitRef.current = targetOrbit
   }, [targetTilt, targetOrbit])
 
-  // Smooth rotation interpolation (lerp towards target)
-  // OTTIMIZZATO: usa refs invece di state per evitare recreazione interval ad ogni cambio target
+  // Smooth rotation interpolation with ease-in-out cubic
   useEffect(() => {
     const interval = setInterval(() => {
-      setTilt(current => current + (targetTiltRef.current - current) * ROTATION_LERP)
-      setOrbit(current => current + (targetOrbitRef.current - current) * ROTATION_LERP)
+      const rt = rotationTransitionRef.current
+      const elapsed = performance.now() - rt.startTime
+      const progress = Math.min(elapsed / rt.duration, 1)
+      const eased = easeInOutCubic(progress)
+
+      const newTilt = rt.startTilt + (rt.endTilt - rt.startTilt) * eased
+      const newOrbit = rt.startOrbit + (rt.endOrbit - rt.startOrbit) * eased
+
+      setTilt(newTilt)
+      setOrbit(newOrbit)
     }, 16) // ~60fps
 
     return () => clearInterval(interval)
@@ -727,6 +903,41 @@ export default function WorldCanvas({
 
       if (shot) {
         currentShotRef.current = shot
+
+        // Update HUD overlay when shot type changes
+        if (shot.type !== lastShotTypeRef.current) {
+          lastShotTypeRef.current = shot.type
+          setShotHUD({
+            type: shot.type,
+            reason: shot.reason,
+            duration: shot.duration,
+            startedAt: Date.now(),
+          })
+          setShotHUDVisible(true)
+
+          // Notify parent for camera history trail
+          onCameraShot?.(shot)
+
+          // Cinematic letterbox for dramatic shots
+          if (DRAMATIC_SHOT_TYPES.has(shot.type)) {
+            setLetterboxActive(true)
+            if (letterboxTimeoutRef.current) clearTimeout(letterboxTimeoutRef.current)
+            letterboxTimeoutRef.current = setTimeout(() => {
+              setLetterboxActive(false)
+            }, Math.min(shot.duration * 1000, 15000))
+          } else {
+            if (letterboxTimeoutRef.current) clearTimeout(letterboxTimeoutRef.current)
+            letterboxTimeoutRef.current = setTimeout(() => {
+              setLetterboxActive(false)
+            }, 1000)
+          }
+
+          // Auto-hide after 4 seconds
+          if (shotHUDTimeoutRef.current) clearTimeout(shotHUDTimeoutRef.current)
+          shotHUDTimeoutRef.current = setTimeout(() => {
+            setShotHUDVisible(false)
+          }, 4000)
+        }
       }
     }
 
@@ -866,6 +1077,11 @@ export default function WorldCanvas({
 
   // Handle click
   const handleClick = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
+    // Dismiss context menu on any click
+    if (contextMenu) {
+      setContextMenu(null)
+      return
+    }
     // Don't trigger click if we were dragging
     if (isDraggingRef.current) return
 
@@ -876,7 +1092,7 @@ export default function WorldCanvas({
     if (anima) {
       onAnimaClick(anima)
     }
-  }, [findAnimaAt, onAnimaClick])
+  }, [findAnimaAt, onAnimaClick, contextMenu])
 
   // Handle wheel zoom - using native event listener for non-passive support
   useEffect(() => {
@@ -886,13 +1102,21 @@ export default function WorldCanvas({
     const handleWheel = (e: WheelEvent) => {
       e.preventDefault()
       const delta = -e.deltaY * ZOOM_SPEED
-      setZoom(z => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z * (1 + delta))))
+      setZoom(z => {
+        const newZoom = z * (1 + delta)
+        // Trigger deep zoom when scrolling past MAX_ZOOM with a selected Anima
+        if (newZoom > MAX_ZOOM && selectedAnimaId && delta > 0 && onDeepZoomEnter) {
+          onDeepZoomEnter(selectedAnimaId)
+          return z // Keep current zoom
+        }
+        return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, newZoom))
+      })
     }
 
     // Add with { passive: false } to allow preventDefault
     canvas.addEventListener('wheel', handleWheel, { passive: false })
     return () => canvas.removeEventListener('wheel', handleWheel)
-  }, [])
+  }, [selectedAnimaId, onDeepZoomEnter])
 
   // Handle mouse down for panning and rotation
   const handleMouseDown = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -957,11 +1181,31 @@ export default function WorldCanvas({
 
   // Handle touch events for mobile
   const handleTouchStart = useCallback((e: React.TouchEvent<HTMLCanvasElement>) => {
+    // Clear any pending long-press timer
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current)
+      longPressTimerRef.current = null
+    }
+
     if (e.touches.length === 1) {
       // Single finger = pan
       isDraggingRef.current = false
       isRotatingRef.current = false
       lastMousePosRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY }
+
+      // Long-press detection for context menu (500ms)
+      if (onAnimaContextAction) {
+        const touchX = e.touches[0].clientX
+        const touchY = e.touches[0].clientY
+        longPressTimerRef.current = setTimeout(() => {
+          const canvas = canvasRef.current
+          if (!canvas || isDraggingRef.current) return
+          const anima = findAnimaAt(touchX, touchY, canvas)
+          if (anima) {
+            setContextMenu({ x: touchX, y: touchY, anima })
+          }
+        }, 500)
+      }
     } else if (e.touches.length === 2) {
       // Two fingers = rotation + zoom
       isRotatingRef.current = true
@@ -989,6 +1233,11 @@ export default function WorldCanvas({
 
       if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
         isDraggingRef.current = true
+        // Cancel long-press on drag
+        if (longPressTimerRef.current) {
+          clearTimeout(longPressTimerRef.current)
+          longPressTimerRef.current = null
+        }
       }
 
       lastMousePosRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY }
@@ -1353,8 +1602,21 @@ export default function WorldCanvas({
     // ==========================================
     // RESOURCES LAYER (Physical objects)
     // Filtra per categoria basandosi sulle proprietà fisiche
+    // Viewport culling applied to skip off-screen resources
     // ==========================================
+    const resCullMargin = 3
+    const resVisMinX = worldDimensions.offsetX + (-cam.panX / scaleX / cam.zoom) - (width / 2 / scaleX / cam.zoom) - resCullMargin
+    const resVisMaxX = worldDimensions.offsetX + (-cam.panX / scaleX / cam.zoom) + (width / 2 / scaleX / cam.zoom) + resCullMargin
+    const resVisMinY = worldDimensions.offsetY + (-cam.panY / scaleY / cam.zoom) - (height / 2 / scaleY / cam.zoom) - resCullMargin
+    const resVisMaxY = worldDimensions.offsetY + (-cam.panY / scaleY / cam.zoom) + (height / 2 / scaleY / cam.zoom) + resCullMargin
+
     for (const resource of resources) {
+      // Viewport culling for resources
+      if (resource.position.x < resVisMinX || resource.position.x > resVisMaxX ||
+          resource.position.y < resVisMinY || resource.position.y > resVisMaxY) {
+        continue
+      }
+
       // Determina categoria dalla fisica della risorsa
       const category = getResourceCategory(resource.type)
 
@@ -1388,9 +1650,26 @@ export default function WorldCanvas({
     // ==========================================
     // Shadows removed for cleaner visual design
 
+    // ==========================================
+    // CHUNK-BASED VIEWPORT CULLING
+    // Only render Animae visible within the current camera viewport
+    // Reduces draw calls significantly for large populations
+    // ==========================================
+    const cullMargin = 5 // Extra margin in world units to prevent pop-in
+    const visibleMinX = worldDimensions.offsetX + (-cam.panX / scaleX / cam.zoom) - (width / 2 / scaleX / cam.zoom) - cullMargin
+    const visibleMaxX = worldDimensions.offsetX + (-cam.panX / scaleX / cam.zoom) + (width / 2 / scaleX / cam.zoom) + cullMargin
+    const visibleMinY = worldDimensions.offsetY + (-cam.panY / scaleY / cam.zoom) - (height / 2 / scaleY / cam.zoom) - cullMargin
+    const visibleMaxY = worldDimensions.offsetY + (-cam.panY / scaleY / cam.zoom) + (height / 2 / scaleY / cam.zoom) + cullMargin
+
     // Draw Animae usando le posizioni interpolate e VisualSignature
     if (layerVisibility.animae) {
     for (const interpolated of interpolatedAnimaeRef.current.values()) {
+      // Viewport culling: skip Animae outside visible area
+      const wx = interpolated.displayX
+      const wy = interpolated.displayY
+      if (wx < visibleMinX || wx > visibleMaxX || wy < visibleMinY || wy > visibleMaxY) {
+        continue
+      }
       // Get or generate visual signature
       let signature = visualSignaturesRef.current.get(interpolated.id)
       if (!signature) {
@@ -1542,10 +1821,19 @@ export default function WorldCanvas({
     return () => window.removeEventListener('resize', handleResize)
   }, [])
 
-  // Handle context menu (disable for right-click rotation)
+  // Handle context menu — show Anima quick-actions if right-clicking on an Anima
   const handleContextMenu = useCallback((e: React.MouseEvent) => {
     e.preventDefault()
-  }, [])
+    const canvas = canvasRef.current
+    if (!canvas || !onAnimaContextAction) return
+
+    const anima = findAnimaAt(e.clientX, e.clientY, canvas)
+    if (anima) {
+      setContextMenu({ x: e.clientX, y: e.clientY, anima })
+    } else {
+      setContextMenu(null)
+    }
+  }, [findAnimaAt, onAnimaContextAction])
 
   // Keyboard shortcuts for 3D navigation
   useEffect(() => {
@@ -1577,24 +1865,202 @@ export default function WorldCanvas({
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [])
 
+  // Canvas dimensions for WebGL
+  const canvasDimensions = useMemo(() => {
+    const el = canvasRef.current?.parentElement
+    return {
+      width: el?.clientWidth || 800,
+      height: el?.clientHeight || 600,
+    }
+  }, [canvasRef.current?.parentElement?.clientWidth, canvasRef.current?.parentElement?.clientHeight])
+
+  // Build accessible scene description
+  const sceneDescription = `Mondo VAEL: ${animae.length} Animae, ciclo ${cycle}${shotHUD ? `, camera ${SHOT_TYPE_LABELS[shotHUD.type]?.label || shotHUD.type}` : ''}`
+
   return (
-    <canvas
-      ref={canvasRef}
-      onClick={handleClick}
-      onMouseDown={handleMouseDown}
-      onMouseMove={handleMouseMove}
-      onMouseUp={handleMouseUp}
-      onMouseLeave={handleMouseUp}
-      onTouchStart={handleTouchStart}
-      onTouchMove={handleTouchMove}
-      onTouchEnd={handleMouseUp}
-      onContextMenu={handleContextMenu}
-      className="w-full h-full cursor-grab active:cursor-grabbing"
+    <div className="relative w-full h-full">
+      {/* Canvas 2D renderer (default, or when <200 Animae) */}
+      <canvas
+        ref={canvasRef}
+        role="img"
+        aria-label={sceneDescription}
+        onClick={handleClick}
+        onMouseDown={handleMouseDown}
+        onMouseMove={handleMouseMove}
+        onMouseUp={handleMouseUp}
+        onMouseLeave={handleMouseUp}
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleMouseUp}
+        onContextMenu={handleContextMenu}
+        className="w-full h-full cursor-grab active:cursor-grabbing"
+        style={{
+          imageRendering: 'pixelated',
+          touchAction: 'none',
+          display: useWebGL ? 'none' : 'block',
+        }}
+      />
+
+      {/* Hidden live region for screen reader announcements */}
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {shotHUD && shotHUDVisible && (
+          <span>{SHOT_TYPE_LABELS[shotHUD.type]?.label || shotHUD.type}: {shotHUD.reason}</span>
+        )}
+      </div>
+
+      {/* WebGL GPU-accelerated renderer (auto-enabled when >200 Animae) */}
+      {useWebGL && (
+        <WebGLCanvas
+          animae={animae}
+          bounds={bounds}
+          cycle={cycle}
+          width={canvasDimensions.width * (typeof window !== 'undefined' ? window.devicePixelRatio : 1)}
+          height={canvasDimensions.height * (typeof window !== 'undefined' ? window.devicePixelRatio : 1)}
+          onError={() => {
+            console.warn('[WorldCanvas] WebGL failed, falling back to Canvas 2D permanently')
+            setWebGLFailed(true)
+            setUseWebGL(false)
+          }}
+        />
+      )}
+
+      {/* WebGL mode indicator */}
+      {useWebGL && (
+        <div className="absolute top-2 left-2 pointer-events-none">
+          <div className="bg-black/50 backdrop-blur-sm rounded px-2 py-0.5 border border-cyan-500/30">
+            <span className="text-[10px] text-cyan-400 font-mono">GPU</span>
+          </div>
+        </div>
+      )}
+
+      {/* Cinematic Letterbox Bars (21:9 aspect ratio) */}
+      <div
+        className="absolute inset-x-0 top-0 bg-black pointer-events-none transition-all duration-1000 ease-in-out"
+        style={{ height: letterboxActive ? '12%' : 0, opacity: letterboxActive ? 1 : 0 }}
+      />
+      <div
+        className="absolute inset-x-0 bottom-0 bg-black pointer-events-none transition-all duration-1000 ease-in-out"
+        style={{ height: letterboxActive ? '12%' : 0, opacity: letterboxActive ? 1 : 0 }}
+      />
+
+      {/* Camera Shot Type HUD Overlay */}
+      {shotHUD && (
+        <div
+          className={`absolute bottom-4 right-4 pointer-events-none transition-opacity duration-700 ${
+            shotHUDVisible ? 'opacity-100' : 'opacity-0'
+          }`}
+        >
+          <div className="bg-black/60 backdrop-blur-sm rounded-lg px-3 py-2 border border-white/10 max-w-[240px]">
+            <div className="flex items-center gap-2 mb-1">
+              <span className="text-base">
+                {SHOT_TYPE_LABELS[shotHUD.type]?.icon || '📷'}
+              </span>
+              <span className="text-xs font-medium text-white/90 uppercase tracking-wider">
+                {SHOT_TYPE_LABELS[shotHUD.type]?.label || shotHUD.type}
+              </span>
+            </div>
+            <p className="text-[10px] text-white/50 leading-tight line-clamp-2">
+              {shotHUD.reason}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Anima Context Menu */}
+      {contextMenu && onAnimaContextAction && (
+        <AnimaContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          anima={contextMenu.anima}
+          onAction={(action) => {
+            onAnimaContextAction(contextMenu.anima, action)
+            setContextMenu(null)
+          }}
+          onClose={() => setContextMenu(null)}
+          containerRef={canvasRef}
+        />
+      )}
+    </div>
+  )
+}
+
+// ============================================================================
+// ANIMA CONTEXT MENU
+// ============================================================================
+
+const CONTEXT_ACTIONS: { action: AnimaContextAction; icon: string; label: string }[] = [
+  { action: 'focus', icon: '🎯', label: 'Focalizza Camera' },
+  { action: 'details', icon: '👁️', label: 'Dettagli' },
+  { action: 'gift', icon: '✨', label: 'Dona Energia' },
+  { action: 'communicate', icon: '💬', label: 'Comunica' },
+]
+
+function AnimaContextMenu({
+  x,
+  y,
+  anima,
+  onAction,
+  onClose,
+  containerRef,
+}: {
+  x: number
+  y: number
+  anima: AnimaSnapshot
+  onAction: (action: AnimaContextAction) => void
+  onClose: () => void
+  containerRef: React.RefObject<HTMLCanvasElement | null>
+}) {
+  const menuRef = useRef<HTMLDivElement>(null)
+
+  // Position relative to the canvas container
+  const container = containerRef.current?.parentElement
+  const rect = container?.getBoundingClientRect()
+  const relX = rect ? x - rect.left : x
+  const relY = rect ? y - rect.top : y
+
+  // Close on outside click / Escape
+  useEffect(() => {
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', handleKey)
+    return () => window.removeEventListener('keydown', handleKey)
+  }, [onClose])
+
+  return (
+    <div
+      ref={menuRef}
+      role="menu"
+      aria-label={`Azioni per ${anima.name}`}
+      className="absolute z-50 min-w-[160px] animate-in fade-in zoom-in-95 duration-150"
       style={{
-        imageRendering: 'pixelated',
-        touchAction: 'none',
+        left: Math.min(relX, (rect?.width || 800) - 180),
+        top: Math.min(relY, (rect?.height || 600) - 200),
       }}
-    />
+    >
+      <div className="bg-black/90 backdrop-blur-md rounded-lg border border-white/15 shadow-xl overflow-hidden">
+        {/* Header */}
+        <div className="px-3 py-2 border-b border-white/10 flex items-center gap-2">
+          <div
+            className="h-3 w-3 rounded-full"
+            style={{ backgroundColor: `hsl(${anima.hue}, 70%, 50%)` }}
+          />
+          <span className="text-xs font-medium text-white truncate">{anima.name}</span>
+        </div>
+        {/* Actions */}
+        {CONTEXT_ACTIONS.map(({ action, icon, label }) => (
+          <button
+            key={action}
+            role="menuitem"
+            onClick={() => onAction(action)}
+            className="w-full flex items-center gap-2.5 px-3 py-2 text-xs text-white/80 hover:bg-white/10 hover:text-white transition-colors"
+          >
+            <span className="text-sm">{icon}</span>
+            <span>{label}</span>
+          </button>
+        ))}
+      </div>
+    </div>
   )
 }
 

@@ -139,6 +139,16 @@ export function useEmergentAudio(options: UseEmergentAudioOptions = {}) {
 }
 
 /**
+ * Snapshot meteo leggero per il calcolo audio
+ */
+interface WeatherForAudio {
+  type: string
+  intensity: number
+  radius: number
+  position: { x: number; y: number }
+}
+
+/**
  * Helper per calcolare il soundscape dal mondo
  */
 export function calculateSoundscape(worldInfo: {
@@ -146,6 +156,7 @@ export function calculateSoundscape(worldInfo: {
   population: number
   cycle: string
   animae?: AnimaForAudio[]
+  weather?: WeatherForAudio[]
 }): WorldSoundscape {
   // Fase del ciclo giorno/notte
   const cyclePhases: Record<string, number> = {
@@ -173,10 +184,21 @@ export function calculateSoundscape(worldInfo: {
     emotionalTone = sum / worldInfo.animae.length
   }
 
+  // Intensità meteo reale: media pesata dalle intensità degli eventi attivi
+  // Esclude 'clear' perché non produce effetti sonori
+  let weatherIntensity = 0
+  if (worldInfo.weather && worldInfo.weather.length > 0) {
+    const activeWeather = worldInfo.weather.filter(w => w.type !== 'clear')
+    if (activeWeather.length > 0) {
+      const totalIntensity = activeWeather.reduce((acc, w) => acc + w.intensity, 0)
+      weatherIntensity = Math.min(1, totalIntensity / activeWeather.length)
+    }
+  }
+
   return {
     ambientLevel: 0.5 + populationDensity * 0.3,
     cyclePhase,
-    weatherIntensity: 0.3, // TODO: collegare a weather reale
+    weatherIntensity,
     populationDensity,
     emotionalTone,
   }
