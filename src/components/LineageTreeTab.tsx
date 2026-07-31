@@ -6,7 +6,7 @@
  * SVG tree visualization of Anima lineage for the Sidebar advanced section.
  */
 
-import { useMemo } from 'react'
+import React, { useMemo } from 'react'
 import { GitBranch } from 'lucide-react'
 import { useLineage, type LineageTreeNode } from '@/hooks/useLineage'
 
@@ -107,7 +107,7 @@ interface LineageTreeTabProps {
   animaName: string | null
 }
 
-export default function LineageTreeTab({ animaId, animaName }: LineageTreeTabProps): JSX.Element {
+export default function LineageTreeTab({ animaId, animaName }: LineageTreeTabProps): React.JSX.Element {
   const { tree, lineageInfo, isLoading } = useLineage(animaId)
 
   const layout = useMemo(() => {
@@ -197,7 +197,7 @@ export default function LineageTreeTab({ animaId, animaName }: LineageTreeTabPro
 // SVG SUBCOMPONENTS
 // ============================================================================
 
-function TreeEdges({ node }: { node: LayoutNode }): JSX.Element {
+function TreeEdges({ node }: { node: LayoutNode }): React.JSX.Element {
   return (
     <>
       {node.children.map(child => (
@@ -217,7 +217,7 @@ function TreeEdges({ node }: { node: LayoutNode }): JSX.Element {
   )
 }
 
-function TreeNodes({ node, selectedId }: { node: LayoutNode; selectedId: string | null }): JSX.Element {
+function TreeNodes({ node, selectedId }: { node: LayoutNode; selectedId: string | null }): React.JSX.Element {
   const isSelected = node.id === selectedId
   const r = isSelected ? NODE_RADIUS_ROOT : NODE_RADIUS
   const fillColor = `hsl(${node.hue}, 70%, 50%)`

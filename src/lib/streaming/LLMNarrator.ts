@@ -831,12 +831,16 @@ async function tryTTSProvider(provider: TTSProvider, text: string): Promise<stri
  * Save audio buffer to file and return its path
  */
 async function saveAudioFile(audioBuffer: ArrayBuffer, format: string = 'mp3'): Promise<string> {
+  if (typeof window !== 'undefined') {
+    throw new Error('saveAudioFile is server-only')
+  }
+
   const s = getState()
   const outputDir = s.config.ttsConfig.audioOutputDir || './output/tts'
 
   // Dynamic import for server-side fs
-  const fs = await import('fs')
-  const path = await import('path')
+  const fs = await import(/* webpackIgnore: true */ 'fs')
+  const path = await import(/* webpackIgnore: true */ 'path')
 
   await fs.promises.mkdir(outputDir, { recursive: true })
 
@@ -939,13 +943,18 @@ async function generateWithAzureTTS(text: string): Promise<string | undefined> {
  * Falls back to generating a WAV file using simple PCM synthesis.
  */
 async function generateWithLocalTTS(text: string): Promise<string | undefined> {
+  if (typeof window !== 'undefined') {
+    console.warn('[Narrator] Local TTS is server-only, skipping')
+    return undefined
+  }
+
   const s = getState()
   const outputDir = s.config.ttsConfig.audioOutputDir || './output/tts'
 
   try {
-    const fs = await import('fs')
-    const path = await import('path')
-    const { spawn: spawnProc } = await import('child_process')
+    const fs = await import(/* webpackIgnore: true */ 'fs')
+    const path = await import(/* webpackIgnore: true */ 'path')
+    const { spawn: spawnProc } = await import(/* webpackIgnore: true */ 'child_process')
 
     await fs.promises.mkdir(outputDir, { recursive: true })
     const filename = `narration_${Date.now()}.wav`

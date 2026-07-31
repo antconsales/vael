@@ -7,7 +7,7 @@
  * and population history.
  */
 
-import { useState, useMemo } from 'react'
+import React, { useState, useMemo } from 'react'
 import {
   X,
   Crown,
@@ -63,7 +63,7 @@ interface MuseumPanelProps {
   onClose: () => void
 }
 
-export default function MuseumPanel({ onClose }: MuseumPanelProps): JSX.Element {
+export default function MuseumPanel({ onClose }: MuseumPanelProps): React.JSX.Element {
   const museum = useMuseum()
   const [activeTab, setActiveTab] = useState<MuseumTab>('eras')
 
@@ -134,7 +134,7 @@ export default function MuseumPanel({ onClose }: MuseumPanelProps): JSX.Element 
 // ERAS VIEW
 // ============================================================================
 
-function ErasView({ eras }: { eras: MuseumEra[] }): JSX.Element {
+function ErasView({ eras }: { eras: MuseumEra[] }): React.JSX.Element {
   const sortedEras = useMemo(() => [...eras].sort((a, b) => b.number - a.number), [eras])
 
   if (sortedEras.length === 0) {
@@ -208,7 +208,7 @@ function ErasView({ eras }: { eras: MuseumEra[] }): JSX.Element {
 // LEGENDS VIEW
 // ============================================================================
 
-function LegendsView({ legends }: { legends: MuseumLegend[] }): JSX.Element {
+function LegendsView({ legends }: { legends: MuseumLegend[] }): React.JSX.Element {
   // Group by category
   const grouped = useMemo(() => {
     const groups = new Map<string, MuseumLegend[]>()
@@ -267,7 +267,7 @@ function LegendsView({ legends }: { legends: MuseumLegend[] }): JSX.Element {
 // EVOLUTION VIEW
 // ============================================================================
 
-function EvolutionView({ milestones }: { milestones: EvolutionMilestone[] }): JSX.Element {
+function EvolutionView({ milestones }: { milestones: EvolutionMilestone[] }): React.JSX.Element {
   const sorted = useMemo(
     () => [...milestones].sort((a, b) => a.firstAppearanceTick - b.firstAppearanceTick),
     [milestones]
@@ -321,7 +321,7 @@ function EvolutionView({ milestones }: { milestones: EvolutionMilestone[] }): JS
 // POPULATION VIEW
 // ============================================================================
 
-function PopulationView({ history }: { history: PopulationRecord[] }): JSX.Element {
+function PopulationView({ history }: { history: PopulationRecord[] }): React.JSX.Element {
   if (history.length < 2) {
     return <div className="text-center py-8 text-white/30 text-sm">Dati popolazione insufficienti</div>
   }

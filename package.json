@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "postinstall": "node scripts/fix-cosmo-symlinks.js"
   },
   "dependencies": {
     "@cosmo/ai-adapter": "file:../cosmo-ui/packages/ai-adapter",

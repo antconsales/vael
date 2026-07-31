@@ -7,7 +7,7 @@
  * Groups events by era, with type-based filtering.
  */
 
-import { useMemo } from 'react'
+import React, { useMemo } from 'react'
 import {
   Crown,
   Sparkles,
@@ -65,7 +65,7 @@ interface TimelineTabProps {
   stats: SimulationStats | null
 }
 
-export default function TimelineTab({ stats }: TimelineTabProps): JSX.Element {
+export default function TimelineTab({ stats }: TimelineTabProps): React.JSX.Element {
   const { events, eras, isLoading, filter, setFilter } = useTimeline()
 
   // Group events by era
@@ -163,7 +163,7 @@ export default function TimelineTab({ stats }: TimelineTabProps): JSX.Element {
 // EVENT CARD
 // ============================================================================
 
-function EventCard({ event, currentTick }: { event: TimelineEvent; currentTick: number }): JSX.Element {
+function EventCard({ event, currentTick }: { event: TimelineEvent; currentTick: number }): React.JSX.Element {
   const iconInfo = EVENT_ICONS[event.type] || { icon: Zap, color: 'text-white/40' }
   const Icon = iconInfo.icon
   const ticksAgo = currentTick - event.tick

@@ -1123,5 +1123,7 @@ export function resetCamera(initialPosition?: { x: number; y: number }): void {
   velocityX = 0
   velocityY = 0
   velocityZoom = 0
+  isFirstTick = true
+  currentTick = 0
   previousAnimaePositions.clear()
 }

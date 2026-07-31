@@ -27,6 +27,8 @@ import {
   tickCamera,
   registerInterest,
   updateWorldBounds,
+  resetCamera,
+  configureCamera,
   type CameraMode,
 } from '@/lib/visual/CinematicCamera'
 
@@ -114,6 +116,9 @@ function StreamPageContent() {
   })
   const cameraTickRef = useRef<number>(0)
   const containerRef = useRef<HTMLDivElement>(null)
+  // Store latest animae data for camera tick loop (decoupled from snapshot rate)
+  const animaeForCameraRef = useRef<{ id: string; x: number; y: number; energy: number; age: number; generation: number }[]>([])
+  const worldScaleFactorRef = useRef<number>(1)
 
   const projectPosition = useCallback((pos?: { x: number; y: number }) => {
     if (!pos || !snapshot?.bounds) return null
@@ -230,15 +235,25 @@ function StreamPageContent() {
     narrative: false,
   }
 
-  // Cinematic Camera System - update on new snapshot data
+  // Reset CinematicCamera on mount and configure for high-frequency ticking.
+  // CinematicCamera is a module-level singleton - must reset when entering stream page.
   useEffect(() => {
-    if (!snapshot || !stats) return
+    resetCamera()
+    // Configure durations for ~10fps tick rate (100ms interval).
+    // Default durations are tuned for ~2-3fps; multiply by 5x for 10fps.
+    configureCamera({
+      overviewInterval: 600,   // ~60 seconds between overviews
+      overviewDuration: 75,    // ~7.5 seconds for overview
+      minFocusDuration: 100,   // ~10 seconds min on a subject
+      maxFocusDuration: 250,   // ~25 seconds max before switching
+    })
+  }, [])
 
-    // DON'T pass full world bounds to camera - they're too large (1000+ units).
-    // The camera auto-calculates tight bounds from animae positions instead.
+  // Update animae data ref whenever snapshot changes (decoupled from camera tick rate)
+  useEffect(() => {
+    if (!snapshot) return
 
-    // Prepare animae data for camera (filter by energy only - state check was too strict)
-    const animaeForCamera = snapshot.animae
+    animaeForCameraRef.current = snapshot.animae
       .filter(a => a.energy > 0 && a.position && a.position.x != null && a.position.y != null)
       .map(a => ({
         id: a.id,
@@ -249,25 +264,34 @@ function StreamPageContent() {
         generation: a.generation,
       }))
 
-    // Tick the cinematic camera
-    const newCameraState = tickCamera(animaeForCamera, cameraTickRef.current)
-    cameraTickRef.current++
-
-    // Scale zoom based on actual world size vs reference size.
-    // CinematicCamera zoom values are designed for ~80-unit world.
-    // If the world is bigger, we need proportionally more zoom.
+    // Update world scale factor for zoom compensation
     const worldWidth = (snapshot.bounds?.maxX ?? 50) - (snapshot.bounds?.minX ?? -50)
     const REFERENCE_WORLD_SIZE = 80
-    const worldScaleFactor = Math.max(1, worldWidth / REFERENCE_WORLD_SIZE)
+    worldScaleFactorRef.current = Math.max(1, worldWidth / REFERENCE_WORLD_SIZE)
+  }, [snapshot])
 
-    const finalZoom = Math.min(newCameraState.zoom * worldScaleFactor, 40)
-    setCameraState({
-      x: newCameraState.x,
-      y: newCameraState.y,
-      zoom: finalZoom,
-      mode: newCameraState.mode,
-    })
-  }, [snapshot, stats])
+  // High-frequency camera tick loop (~10fps) - decoupled from snapshot rate.
+  // CinematicCamera's smoothStep uses momentum (DAMPING=0.85, ACCEL=0.035) and needs
+  // many iterations per second to produce visible movement.
+  useEffect(() => {
+    const interval = setInterval(() => {
+      const animaeData = animaeForCameraRef.current
+      if (animaeData.length === 0) return
+
+      const newCameraState = tickCamera(animaeData, cameraTickRef.current)
+      cameraTickRef.current++
+
+      const finalZoom = Math.min(newCameraState.zoom * worldScaleFactorRef.current, 40)
+      setCameraState({
+        x: newCameraState.x,
+        y: newCameraState.y,
+        zoom: finalZoom,
+        mode: newCameraState.mode,
+      })
+    }, 100) // 10fps - good balance of smooth movement and CPU usage
+
+    return () => clearInterval(interval)
+  }, [])
 
   // Register interest points for camera
   useEffect(() => {

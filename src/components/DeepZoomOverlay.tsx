@@ -8,7 +8,7 @@
  * visualization with smooth transitions.
  */
 
-import { useRef, useEffect, useCallback } from 'react'
+import React, { useRef, useEffect, useCallback } from 'react'
 import {
   type DeepZoomLevel,
   type DeepZoomData,
@@ -48,7 +48,7 @@ export default function DeepZoomOverlay({
   onDeeper,
   onShallower,
   onExit,
-}: DeepZoomOverlayProps): JSX.Element {
+}: DeepZoomOverlayProps): React.JSX.Element {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const animFrameRef = useRef<number | null>(null)
   const timeRef = useRef(0)
