@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Regia · VAEL</title>
+<link rel="stylesheet" href="/admin.css">
+<script type="module" src="/admin.js"></script>
+</head>
+<body>
+<header class="top">
+  <b class="brand">V A E L <span>regia</span></b>
+  <span id="state" class="state" hidden></span>
+  <span id="updated" class="muted"></span>
+  <button id="logout" class="ghost" hidden>Esci</button>
+</header>
+<main>
+  <form id="login" class="card login">
+    <h1>Regia</h1>
+    <p class="muted">Pannello privato, raggiungibile solo dalla rete di casa. Il token resta in questa scheda e sparisce quando la chiudi.</p>
+    <label>Token <input id="token" type="password" autocomplete="current-password" required></label>
+    <button type="submit">Entra</button>
+    <p id="login-error" class="error" hidden></p>
+  </form>
+
+  <div id="dash" hidden>
+    <section class="tiles" id="tiles"></section>
+
+    <section class="card actions" id="genesis-card" hidden>
+      <h2>Genesi</h2>
+      <p id="genesis-text" class="muted"></p>
+      <div class="buttons">
+        <button data-action="start_genesis" id="genesis-start">Dai il via alla genesi</button>
+      </div>
+    </section>
+
+    <section class="card actions">
+      <h2>Azioni</h2>
+      <p class="muted">Gli interventi passano dallo stesso limite orario del pubblico e restano nel registro dell'esperimento.</p>
+      <div class="buttons">
+        <button data-action="light">☀ Luce dal cielo</button>
+        <button data-action="food_rain">☀ Luce con cibo</button>
+        <button data-action="save" class="ghost">Salva ora</button>
+        <button data-action="backup" class="ghost">Backup ora</button>
+        <button data-action="reload_renderers" class="ghost">Ricarica i renderer</button>
+      </div>
+      <p id="action-result" class="muted" aria-live="polite"></p>
+    </section>
+
+    <section class="card actions">
+      <h2>Sostenitori</h2>
+      <p class="muted">Il narratore ringrazia per nome chi ha fatto una donazione, quando c'è un momento di silenzio. Non tocca il mondo. Il nome finisce anche nella pagina Support della biblioteca.</p>
+      <div class="buttons">
+        <input id="thank-name" type="text" maxlength="20" placeholder="Nome da ringraziare" autocomplete="off">
+        <button id="thank-send">Ringrazia in onda</button>
+      </div>
+      <p id="thank-result" class="muted" aria-live="polite"></p>
+    </section>
+
+    <section class="charts" id="charts"></section>
+
+    <div class="cols">
+      <section class="card"><h2>Ultime metriche</h2><dl id="metrics" class="kv"></dl></section>
+      <section class="card"><h2>Specie in vita</h2><ul id="species" class="plain"></ul></section>
+      <section class="card"><h2>Interventi recenti</h2><ul id="interventions" class="plain"></ul></section>
+      <section class="card"><h2>Backup</h2><ul id="backups" class="plain"></ul></section>
+    </div>
+
+    <p class="links"><a href="/?hud=1" target="_blank" rel="noopener">Apri lo stream orizzontale</a> · <a href="/?view=portrait&amp;hud=1" target="_blank" rel="noopener">verticale</a></p>
+  </div>
+</main>
+</body>
+</html>

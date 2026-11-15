@@ -1,0 +1,32 @@
+# VAEL - tagliaclip: dai momenti forti alle clip verticali (non pubblica nulla da solo)
+[Unit]
+Description=VAEL - clip verticali
+After=vael.service vael-stream@portrait.service
+
+[Service]
+CPUWeight=20
+Nice=10
+Type=simple
+User=vael-stream
+Group=vael-stream
+WorkingDirectory=/opt/vael
+Environment=VAEL_API=http://127.0.0.1:8080
+Environment=VAEL_CLIP_BUFFER=/var/lib/vael-stream/buffer
+Environment=VAEL_CLIPS_OUT=/var/lib/vael-stream/clips
+EnvironmentFile=/etc/vael/env
+ExecStart=/usr/bin/node dist/clips/main.js
+Restart=always
+RestartSec=10
+MemoryMax=256M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/vael-stream/clips
+ReadOnlyPaths=/var/lib/vael-stream/buffer
+PrivateTmp=yes
+InaccessiblePaths=/var/lib/vael
+CapabilityBoundingSet=
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

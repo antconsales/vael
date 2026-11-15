@@ -1,0 +1,31 @@
+# VAEL - pubblica la biblioteca su Cloudflare Pages (non fa niente finché /etc/vael/cloudflare.env non esiste)
+[Unit]
+Description=VAEL - pubblicazione della biblioteca
+After=network-online.target vael-library.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=vael-web
+Group=vael-web
+StateDirectory=vael-publish
+# wrangler scrive in ./.wrangler: la cartella di lavoro deve essere scrivibile
+WorkingDirectory=/var/lib/vael-publish
+Environment=HOME=/var/lib/vael-publish
+Environment=WRANGLER_SEND_METRICS=false
+Environment=VAEL_LIBRARY_OUT=/var/lib/vael-library/site
+Environment=VAEL_PUBLISH_STAGE=/var/lib/vael-publish/stage
+EnvironmentFile=-/etc/vael/cloudflare.env
+ExecStart=/bin/sh /opt/vael/deploy/publish-site.sh
+TimeoutStartSec=15min
+Nice=10
+CPUWeight=20
+MemoryMax=768M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadOnlyPaths=/var/lib/vael-library
+InaccessiblePaths=/var/lib/vael /var/lib/vael-stream
+PrivateTmp=yes
+LockPersonality=yes
+CapabilityBoundingSet=

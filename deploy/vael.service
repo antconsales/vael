@@ -1,0 +1,50 @@
+# VAEL - simulazione (systemd). Installazione: vedi deploy/README.md
+[Unit]
+Description=VAEL - mondo vivo (simulazione)
+After=network-online.target
+Wants=network-online.target
+# un ciclo di riavvii veloci si ferma (il server stesso va in attesa dopo 3 crash in 10 minuti)
+StartLimitIntervalSec=600
+StartLimitBurst=10
+
+[Service]
+# la simulazione ha la precedenza sulla CPU (stream, narratore e clip cedono il passo)
+CPUWeight=1000
+Type=simple
+User=vael
+Group=vael
+WorkingDirectory=/opt/vael
+# solo rete interna: lo stream legge da localhost, la biblioteca pubblica passa dal tunnel
+Environment=HOST=127.0.0.1
+Environment=PORT=8080
+Environment=VAEL_DATA=/var/lib/vael
+Environment=NODE_ENV=production
+# VAEL_ADMIN_TOKEN e altri segreti: file con permessi 600, mai nel repo
+EnvironmentFile=/etc/vael/env
+ExecStart=/usr/bin/node --max-old-space-size=1024 dist/server/main.js
+# eccezione o memoria oltre soglia: il server salva ed esce con errore, systemd riavvia
+Restart=always
+RestartSec=5
+# SIGTERM: il server salva e chiude da solo
+KillSignal=SIGTERM
+TimeoutStopSec=30
+MemoryMax=2G
+
+# --- isolamento
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictNamespaces=yes
+ReadWritePaths=/var/lib/vael
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

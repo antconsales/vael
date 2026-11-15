@@ -1,0 +1,14 @@
+# VAEL - riserva: di solito la pubblicazione parte dopo ogni rigenerazione (OnSuccess in vael-library.service).
+# Questo timer la riprova ogni 6 ore se qualcosa si è inceppato. Si accende a mano, una volta configurato Cloudflare:
+#   systemctl enable --now vael-publish.timer
+[Unit]
+Description=VAEL - pubblicazione della biblioteca ogni 6 ore
+
+[Timer]
+OnBootSec=20min
+OnUnitActiveSec=6h
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

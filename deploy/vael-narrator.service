@@ -1,0 +1,36 @@
+# VAEL - narratore: ascolta il mondo e scrive i sottotitoli. Non tocca mai la simulazione.
+# Facoltativo: senza VAEL_NARRATOR_LLM usa solo frasi da modello fisso.
+[Unit]
+Description=VAEL - narratore
+After=vael.service
+Wants=vael.service
+
+[Service]
+# il modello gira altrove; qui conta solo non disturbare la simulazione
+CPUWeight=20
+Nice=10
+Type=simple
+User=vael
+Group=vael
+WorkingDirectory=/opt/vael
+Environment=VAEL_API=http://127.0.0.1:8080
+# Ollama nel container di Frigate (LXC 102). Il firewall lì deve accettare l'IP del container VAEL (vedi deploy/README.md)
+Environment=VAEL_NARRATOR_LLM=http://ollama.lan:11434
+Environment=VAEL_NARRATOR_MODEL=qwen3.5:4b
+EnvironmentFile=/etc/vael/env
+ExecStart=/usr/bin/node dist/narrator/main.js
+Restart=always
+RestartSec=5
+MemoryMax=192M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+InaccessiblePaths=/var/lib/vael
+CapabilityBoundingSet=
+RestrictNamespaces=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,28 @@
+# VAEL - uscita di stream (istanze: vael-stream@landscape, vael-stream@portrait)
+# STATO: non ancora provato sull'HP (Fase 5).
+[Unit]
+Description=VAEL stream %i
+After=vael.service sound.target
+# Wants e non Requires: se la simulazione si riavvia, lo stream resta in onda con la pagina di cortesia
+Wants=vael.service
+
+[Service]
+CPUWeight=100
+Type=simple
+User=vael-stream
+Group=vael-stream
+SupplementaryGroups=video render audio kvm
+EnvironmentFile=-/etc/vael/stream.env
+ExecStart=/opt/vael/deploy/stream.sh %i
+Restart=always
+RestartSec=10
+# il renderer si ricarica da solo ogni 6 ore (?reload=6); in più un riavvio completo al giorno
+RuntimeMaxSec=1d
+MemoryMax=3G
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/vael-stream /tmp
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

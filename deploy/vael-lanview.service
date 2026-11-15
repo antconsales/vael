@@ -1,0 +1,21 @@
+# VAEL - sola visione sulla rete di casa (porta 8088). Facoltativo: non serve allo stream.
+# Spegnere e togliere: systemctl disable --now vael-lanview && rm /etc/systemd/system/vael-lanview.service /opt/vael-lanview -r
+[Unit]
+Description=VAEL - sola visione in rete locale
+After=vael.service network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+ExecStart=/usr/bin/node /opt/vael-lanview/lan-view.mjs
+Restart=always
+RestartSec=5
+MemoryMax=128M
+CPUWeight=20
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

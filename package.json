@@ -1,0 +1,35 @@
+{
+  "name": "vael",
+  "version": "2.0.0-dev",
+  "private": true,
+  "description": "VAEL v2 - mondo artificiale evolutivo, leggero, pensato per lo streaming 24/7",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build:client": "esbuild src/client/main.ts --bundle --minify --sourcemap --target=es2022 --outfile=public/app.js",
+    "build": "npm run build:client && npm run build:admin && npm run build:library-web && tsc -p tsconfig.json",
+    "start": "node dist/server/main.js",
+    "dev": "npm run build:client && tsx src/server/main.ts",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.client.json --noEmit",
+    "build:library-web": "esbuild src/library-web/main.ts --bundle --minify --target=es2022 --outfile=library-assets/library.js",
+    "library": "node dist/library/build.js",
+    "library:serve": "node dist/library/serve.js",
+    "narrator": "node dist/narrator/main.js",
+    "clips": "node dist/clips/main.js",
+    "build:admin": "esbuild src/admin/main.ts --bundle --minify --target=es2022 --outfile=public/admin.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.0",
+    "@types/ws": "^8.18.1",
+    "esbuild": "^0.25.10",
+    "tsx": "^4.20.6",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  }
+}

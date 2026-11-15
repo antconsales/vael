@@ -1,0 +1,30 @@
+# VAEL - server della biblioteca (unica cosa pubblica, dietro Cloudflare Tunnel)
+[Unit]
+Description=VAEL - biblioteca web
+After=network-online.target
+
+[Service]
+Type=simple
+User=vael-web
+Group=vael-web
+WorkingDirectory=/opt/vael
+Environment=VAEL_LIBRARY_OUT=/var/lib/vael-library/site
+Environment=VAEL_LIBRARY_HOST=127.0.0.1
+Environment=VAEL_LIBRARY_PORT=8081
+ExecStart=/usr/bin/node dist/library/serve.js
+Restart=always
+RestartSec=3
+MemoryMax=256M
+# sola lettura del sito: non vede né i dati del mondo né i segreti
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+InaccessiblePaths=/var/lib/vael /etc/vael
+CapabilityBoundingSet=
+RestrictNamespaces=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,17 @@
+node_modules/
+dist/
+data/
+public/app.js
+public/app.js.map
+*.log
+.env
+.env.*
+!.env.example
+library-assets/library.js
+library-site/
+library-site.*/
+public/admin.js
+lab/mondo-di-prova/
+lab/video/
+lab/mondo-finale-pc/
+lab/clips-hp/
